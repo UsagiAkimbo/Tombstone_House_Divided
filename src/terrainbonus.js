@@ -62,7 +62,7 @@ export function terrainBonus(sim, f, type, x, z) {
 export function tbText(tb) {
   if (!tb) return '';
   const pct = Math.round((tb.m - 1) * 100);
-  const parts = tb.notes.map(([l, v]) => `${l} ${v > 0 ? '+' : ''}${Math.round(v * 100)}%`);
+  const parts = (tb.notes || []).map(([l, v]) => `${l} ${v > 0 ? '+' : ''}${Math.round(v * 100)}%`);
   return `${pct >= 0 ? '+' : ''}${pct}% ${TB_WHAT[tb.res]}${parts.length ? ` (${parts.join(', ')})` : ' (no bonus here)'}`;
 }
 // the rules whose numbers change as the land changes (farms built, trees felled, ore mined) are looked at again now and then

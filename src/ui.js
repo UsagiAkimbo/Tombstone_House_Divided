@@ -394,7 +394,9 @@ export class UI {
       if (cur !== this.curCursor) { this.curCursor = cur; r.canvas.style.cursor = cur; }
     }
     // drop dead selections
-    for (const id of this.sel) if (!this.sim.entity(id)) { this.sel.delete(id); this.cardDirty = true; }
+    // 4.3: a squad whose last man just died (or whose homesteaders just founded a town) keeps an empty member list until
+    // the next logic step removes it; it counts as gone here too
+    for (const id of this.sel) { const e = this.sim.entity(id); if (!e || (e.m && !e.m.length)) { this.sel.delete(id); this.cardDirty = true; } }
     this.lastDt = dt; this.drawBars();
     this.hudT += dt;
     if (this.hudT > 0.2) { this.hudT = 0; this.renderTop(); this.renderSel(); this.drawMinimap(); this.renderFps(); }
@@ -472,7 +474,9 @@ export class UI {
   clockStr() { const h = this.sim.clock(); const hh = Math.floor(h), mm = Math.floor((h - hh) * 60); const ap = hh >= 12 ? 'PM' : 'AM'; return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${ap}`; }
 
   renderSel() {
-    const v = this.selView(), box = $('#selinfo');
+    // 4.3: one bad entry must never stop the frame: on an error the panel shows the tip line and the game goes on
+    let v; try { v = this.selView(); } catch (err) { if (!this._selErr) { this._selErr = 1; console.warn('Selection panel:', (err && err.stack) || err); } v = { html: `<div class="sub tip">${TIPS[0]}</div>` }; }
+    const box = $('#selinfo');
     if (v.html !== this.selHtml) {
       this.selHtml = v.html; box.innerHTML = v.html; this.selRefs = {};
       for (const e of box.querySelectorAll('[data-x]')) this.selRefs[e.dataset.x] = e;
@@ -492,10 +496,10 @@ export class UI {
       return { html: `<div class="sub tip">${TIPS[Math.floor(sim.t / 20) % TIPS.length]}</div>` };
     }
     if (ids.length === 1) {
-      const e = sim.entity(ids[0]); if (!e) return { html: this.selHtml || '' };
+      const e = sim.entity(ids[0]); if (!e || (e.m && !e.m.length)) return { html: this.selHtml || '' };
       const fd = sim.fdef(e.f), col = hex(fd ? fd.color : 0x999999);
       if (e.m) {
-        const R = sim.rd(e); const hp = e.m.reduce((a, m) => a + m.hp, 0), mx = e.m.length * e.m[0].max;
+        const R = sim.rd(e); const hp = e.m.reduce((a, m) => a + Math.max(0, m.hp || 0), 0), mx = e.m.reduce((a, m) => a + (m.max || m.hp || 1), 0) || 1;
         const st = e.f === sim.player ? this.coverWord(e) : (e.supp > 90 ? `<span class="bad">${ic('pinned')}Pinned</span>` : e.supp > 50 ? `<span class="warn">${ic('suppress')}Suppressed</span>` : e.coverV >= 1.5 ? `<span class="good">${ic('hold')}Heavy cover</span>` : e.coverV >= 0.6 ? `<span class="good">${ic('hold')}Light cover</span>` : 'In the open');
         const A = R.ability ? ABILITIES[R.ability] : null;
         return {
@@ -528,8 +532,8 @@ export class UI {
           for (const b of box.querySelectorAll('[data-floor]')) b.onclick = () => { sim.cmdGarFloor(e.id, +b.dataset.floor); this.audio.ui('click'); this.selDirty = true; }; },
       };
     }
-    const counts = {}; for (const id of ids) { const s = sim.sqById.get(id); if (s) counts[s.role] = (counts[s.role] || 0) + 1; }
-    return { html: `<div class="title">${ids.length} squads</div><div class="multi">${Object.entries(counts).map(([r, n]) => `<span class="mu" title="${sim.unitName(sim.player, r)}">${roleIc(r)}<b>${n}</b></span>`).join('')}</div>` };
+    const counts = {}; let n = 0; for (const id of ids) { const s = sim.sqById.get(id); if (s && s.m.length) { counts[s.role] = (counts[s.role] || 0) + 1; n++; } }
+    return { html: `<div class="title">${n ? `${n} squad${n === 1 ? '' : 's'}` : `${ids.length} selected`}</div><div class="multi">${Object.entries(counts).map(([r, n]) => `<span class="mu" title="${sim.unitName(sim.player, r)}">${roleIc(r)}<b>${n}</b></span>`).join('')}</div>` };
   }
 
   // 3.3: the three new roads to victory in the Victory panel

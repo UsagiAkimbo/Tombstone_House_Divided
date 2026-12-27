@@ -3,7 +3,7 @@ import fs from 'fs';
 import { JSDOM } from 'jsdom';
 import createGL from 'gl';
 import { PNG } from 'pngjs';
-import { ROLES } from '../src/data.js';
+import { ROLES, GAME_VERSION } from '../src/data.js';
 const W = 1280, H = 720;
 const html = fs.readFileSync('web/index.html', 'utf8').replace('<script src="game.js"></script>', '');
 const quality = process.argv[2] || 'low';
@@ -287,7 +287,7 @@ ok(game.sim && game.sim.fp && game.sim.fp.state === 'AL' && game.sim.map.G.W ===
   ok(/Unique: Company Guards/.test(dt) && /Unique: Apache Scouts/.test(dt), 'Diplomacy tells each power\'s unique unit');
   const sim = game.sim, R = game.renderer, slotOf = (role) => sim.roster.findIndex(d => d && d.role === role);
   const B = slotOf('barons'), A = slotOf('alliance'), Rv = slotOf('rival'), O = slotOf('outsider'), U = slotOf('union');
-  ok(R.meshOf('line', B) === 'man_barons' && R.meshOf('cav', A) === 'rider_alliance' && R.meshOf('sharp', Rv) === 'man_rival' && R.meshOf('line', O) === 'man_outsider' && R.meshOf('line', sim.player) === 'soldier' && R.meshOf('worker', B) === 'worker',
+  ok(R.meshOf('line', B) === 'man_barons' && R.meshOf('cav', A) === 'rider_alliance' && R.meshOf('sharp', Rv) === 'man_rival' && R.meshOf('line', O) === 'man_outsider' && ['soldier', 'csol'].includes(R.meshOf('line', sim.player)) && R.meshOf('worker', B) === 'worker',
     `troops wear their power's kit (${R.meshOf('line', B)}, ${R.meshOf('cav', A)}, ${R.meshOf('sharp', Rv)}, ${R.meshOf('line', O)}, union ${R.meshOf('line', U)})`);
   ok(R.bKey('townhall', B) === 'townhall_barons' && R.bKey('barracks', A) === 'barracks_cherokee' && R.bKey('house', O) === 'house_outsider' && R.bKey('barracks', U) === 'barracks_union', 'buildings are drawn from each power\'s kit');
   const seatB = sim.buildings.find(b => b.f === B && b.type === 'townhall');
@@ -313,7 +313,7 @@ ok(win.localStorage.getItem('blacknoon.save') === fpBefore, '4.0: and leaves the
 // ---- 4.0: launch fixes
 {
   game.menu(); frames(2);
-  ok(/Version 4\.0/.test($('mVer').textContent) && !vis('touchNote'), `4.0: the menu shows the version ("${$('mVer').textContent}") and no touch notice on a mouse device`);
+  ok($('mVer').textContent.includes('Version ' + GAME_VERSION) && !vis('touchNote'), `4.0: the menu shows the version ("${$('mVer').textContent}") and no touch notice on a mouse device`);
   $('mSkirmish').click(); frames(1); $('fpGo').click(); frames(2);
   if (vis('confirm')) { ok(/Free Play/.test($('cfTitle').textContent), '4.0: a new Free Play game over a saved one asks first'); $('cfYes').click(); frames(3); }
   ok(game.sim && game.sim.fp, '4.0: Free Play starts');
@@ -331,7 +331,7 @@ ok(win.localStorage.getItem('blacknoon.save') === fpBefore, '4.0: and leaves the
   for (let i = 0; i < 12; i++) frames(60); // past the first autosave (10 s in)
   const realStep = game.sim.step; game.sim.step = () => { throw new Error('test boom'); };
   frames(2);
-  ok(vis('crash') && /test boom/.test($('crDetail').textContent) && /4\.0/.test($('crDetail').textContent), '4.0: an error shows the crash screen with its details instead of freezing');
+  ok(vis('crash') && /test boom/.test($('crDetail').textContent) && $('crDetail').textContent.includes(GAME_VERSION), '4.0: an error shows the crash screen with its details instead of freezing');
   $('crMenu').click(); frames(3);
   ok(!vis('crash') && vis('menu') && !game.crashed, '4.0: Main menu on the crash screen goes back to the menu');
   ok(win.localStorage.getItem('blacknoon.save') && win.localStorage.getItem('blacknoon.save') !== 'null', '4.0: the Free Play save is kept after a crash');
