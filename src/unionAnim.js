@@ -278,7 +278,8 @@ export function bakeUnionClips(meta, opts = {}) {
 
 // ---------------- props (rifle, spade): small low-poly meshes in their own frames ----------------
 // Returns {pos, nrm, col, bone} arrays; colours are linear. ~150 triangles for the rifle, ~60 for the spade.
-export function makeUnionProps() {
+// opts.bayonet (4.2, the Compact soldier): a socket bayonet fixed under the muzzle, as his 2.x figure carried.
+export function makeUnionProps(opts = {}) {
   const pos = [], nrm = [], col = [], bone = [];
   const box = (bi, cx, cy, cz, sx, sy, sz, c, taper = 1) => {
     const hx = sx / 2, hy = sy / 2, hz = sz / 2;
@@ -302,6 +303,9 @@ export function makeUnionProps() {
   box(RIFLE, -0.018, 0.0, 0.03, 0.01, 0.025, 0.05, BRIGHT);      // lock plate and hammer
   box(RIFLE, 0, -0.03, 0.02, 0.006, 0.02, 0.04, BRASS);          // trigger guard
   cyl(RIFLE, 0, -0.016, 0.47, 0.86, 0.003, BRIGHT, 4);           // ramrod
+  if (opts.bayonet) { cyl(RIFLE, 0, 0.008, 0.80, 0.87, 0.011, STEEL, 6);      // socket over the muzzle
+    box(RIFLE, 0.0, -0.016, 0.865, 0.008, 0.03, 0.012, STEEL);             // neck
+    box(RIFLE, 0.0, -0.028, 1.03, 0.006, 0.016, 0.33, BRIGHT, 0.35); }     // triangular blade, tapering to the point
   // spade (local: D-grip at 0, shaft +Z, blade face toward +Y)
   box(SPADE, 0, 0, 0, 0.09, 0.02, 0.025, WOOD2);
   box(SPADE, 0, 0, 0.42, 0.024, 0.024, 0.8, WOOD);

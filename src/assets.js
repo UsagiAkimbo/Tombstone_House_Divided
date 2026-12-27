@@ -1,6 +1,7 @@
 // Procedural low-poly models. Every vertex carries: color, aPart (0 fixed, 1 team colour, 2 skin, 3 emissive glow, 4 window light), aLimb (leg/arm swing sign)
 import * as THREE from 'three';
 import { SOLDIER, SOLDIER_TEX } from './soldier.js';
+import { SOLDIER_SKIN, SOLDIER_SKIN_DATA } from './soldierSkin.js';
 import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { BUILDING_META, BUILDING_DATA } from './buildings.js';
 import { TREE_META, TREE_DATA } from './trees.js';
@@ -261,6 +262,42 @@ export function makeSoldierGeos() {
     return g;
   });
 }
+
+// 4.2: the same soldier on the Union infantryman's 24-joint rig (src/soldierSkin.js), GPU-skinned with the Union's clips.
+// His own three LODs and albedo atlas as before; the rifle (with bayonet) and spade are joints 24 and 25 (aPart 5).
+let _sCache = null;
+export function makeSoldierSkinGeos() {
+  if (_sCache) return _sCache;
+  const bin = atob(SOLDIER_SKIN_DATA); const z = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) z[i] = bin.charCodeAt(i);
+  const raw = unzlibSync(z); const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const props = makeUnionProps({ bayonet: true }), pv = props.bone.length;
+  _sCache = SOLDIER.lods.map((L, li) => {
+    const S = SOLDIER_SKIN.lods[li];
+    const P16 = b64(L.p, Int16Array), N8 = b64(L.n, Int8Array), T16 = b64(L.t, Uint16Array), I16 = b64(L.i, Uint16Array);
+    const Jn = new Uint8Array(buf, S.j, S.n * 4), Wn = new Uint8Array(buf, S.w, S.n * 4), nv = P16.length / 3, n = nv + pv;
+    const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3).fill(1), part = new Float32Array(n), limb = new Float32Array(n);
+    const aj = new Float32Array(n * 4), aw = new Float32Array(n * 4);
+    for (let i = 0; i < nv * 3; i++) { pos[i] = P16[i] / 10000; nrm[i] = N8[i] / 127; }
+    for (let i = 0; i < nv * 2; i++) uv[i] = T16[i] / 65535;
+    for (let i = 0; i < nv * 4; i++) { aj[i] = Jn[i]; aw[i] = Wn[i] / 255; }
+    for (let k = 0; k < pv; k++) { const i = nv + k;
+      for (let c = 0; c < 3; c++) { pos[i * 3 + c] = props.pos[k * 3 + c]; nrm[i * 3 + c] = props.nrm[k * 3 + c]; col[i * 3 + c] = props.col[k * 3 + c]; }
+      part[i] = 5; aj[i * 4] = props.bone[k]; aw[i * 4] = 1; }
+    const idx = new Uint16Array(I16.length + pv); idx.set(I16); for (let k = 0; k < pv; k++) idx[I16.length + k] = nv + k;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aPart', new THREE.BufferAttribute(part, 1)); g.setAttribute('aLimb', new THREE.BufferAttribute(limb, 1));
+    g.setAttribute('aJ', new THREE.BufferAttribute(aj, 4)); g.setAttribute('aW', new THREE.BufferAttribute(aw, 4));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.7, 0), 1.6);
+    g.userData.tris = idx.length / 3; g.userData.skinned = true;
+    return g;
+  });
+  return _sCache;
+}
+export const SOLDIER_RIG_META = SOLDIER_SKIN;
 
 // ---------- buildings ----------
 export function makeBuildingGeos() {

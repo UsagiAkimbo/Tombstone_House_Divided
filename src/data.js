@@ -1,7 +1,7 @@
 // Tombstone: House Divided — game data (all names original to this game)
 export const GAME_TITLE = 'Tombstone';
 export const GAME_SUB = 'House Divided';
-export const GAME_VERSION = '4.1';
+export const GAME_VERSION = '4.2';
 
 export const RES = ['food', 'wood', 'silver', 'glass'];
 export const RES_NAME = { food: 'Food', wood: 'Timber', silver: 'Silver', glass: 'Moonglass' };

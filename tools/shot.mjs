@@ -326,6 +326,44 @@ if (plan === 'probe') {
     a = T(); frames(15); const fr = (T() - a) / 15;
     console.log(`dist ${d}: syncUnits ${sy.toFixed(3)} ms, frame (software GL) ${fr.toFixed(1)} ms`, JSON.stringify(R.stats()));
   }
+} else if (plan === 'solperf') {
+  // 4.2: cost of a big Compact army (line infantry). Same scene for any build: N squads by the Town Hall, a third marching.
+  game.startSandbox({ seed: 777, campaign: false }); frames(3);
+  const sim = game.sim, R = game.renderer, P = sim.player, th = sim.bById.get(sim.factions[P].capital), N = +(process.env.NS || 40);
+  const C = sim.factions.findIndex((f, i) => f && sim.lookKey(i) === 'compact'); const F = C >= 0 ? C : P;
+  R.updateFog = function () { const D = this.fogData; for (let k = 0; k < D.length; k += 4) { D[k] = 255; D[k + 1] = 255; } this.fogTex.needsUpdate = true; }; R.updateFog();
+  const ids = []; for (let i = 0; i < N; i++) { const s = sim.spawnSquad(F, 'line', th.x + 12 + (i % 8) * 7, th.z + 12 + Math.floor(i / 8) * 7); ids.push(s.id); }
+  sim.cmdMove(ids.filter((_, i) => i % 3 === 0), th.x - 30, th.z + 60, false);
+  for (let i = 0; i < 40; i++) sim.step(0.05);
+  let men = 0; for (const id of ids) men += sim.sqById.get(id).m.length; console.log('men', men, 'mesh', R.meshOf('line', F));
+  for (const d of [30, 55, 100]) {
+    R.lookAt(th.x + 36, th.z + 26, true); R.cam.tdist = R.cam.dist = d; frames(10);
+    const T = Date.now; let a = T(); for (let i = 0; i < 200; i++) R.syncUnits(1 / 60); const sy = (T() - a) / 200;
+    a = T(); frames(15); const fr = (T() - a) / 15;
+    console.log(`dist ${d}: syncUnits ${sy.toFixed(3)} ms, frame (software GL) ${fr.toFixed(1)} ms`, JSON.stringify(R.stats()));
+  }
+} else if (plan === 'sol42') {
+  // 4.2: the rigged Compact soldier in the first Prologue battle: your line infantry close up, idle, marching and fighting
+  $('mCampaign').click(); $('stSkip').click(); $('bfGo').click(); frames(3);
+  const sim = game.sim, R = game.renderer; console.log('unionOn', R.unionOn);
+  R.updateFog = function () { const D = this.fogData; for (let k = 0; k < D.length; k += 4) { D[k] = 255; D[k + 1] = 255; } this.fogTex.needsUpdate = true; }; R.updateFog();
+  sim.seen = () => true;
+  const mine = sim.squads.filter(s => s.f === sim.player && s.role === 'line');
+  console.log('my line squads', mine.length, 'mesh', mine[0] && R.meshOf('line', mine[0].f));
+  const look = (s, d, yaw) => { R.lookAt(s.x, s.z, true); R.cam.tdist = R.cam.dist = d; if (yaw !== undefined) R.cam.yaw = R.cam.tyaw = yaw; frames(4); };
+  look(mine[0], 12, Math.atan2(mine[0].hx, mine[0].hz) + Math.PI); shot(`s_idle_close_${quality}`);
+  look(mine[0], 40); shot(`s_idle_mid_${quality}`);
+  const en = sim.squads.filter(s => s.f !== sim.player && s.role === 'line');
+  sim.cmdMove(mine.map(s => s.id), en[0].x, en[0].z + 30, true); frames(60);
+  look(mine[0], 13, Math.atan2(mine[0].hx, mine[0].hz) + Math.PI * 0.7); shot(`s_march_close_${quality}`);
+  frames(200);
+  const fighting = mine.filter(s => s.target || sim.t - (s.lf ?? -99) < 3);
+  console.log('my squads fighting', fighting.length);
+  const f0 = fighting[0] || mine[0]; look(f0, 13, Math.atan2(f0.hx, f0.hz) + Math.PI * 0.75); shot(`s_fight_close_${quality}`);
+  frames(7); shot(`s_fight_close2_${quality}`);
+  look(f0, 45); shot(`s_fight_mid_${quality}`);
+  const st = {}; for (const s of mine) for (const m of s.m) { const a = R.uAnimSt.get(m); if (a) st[a.c] = (st[a.c] || 0) + 1; } console.log('clips across my line', JSON.stringify(st));
+  console.log('stats', JSON.stringify(R.stats()));
 } else if (plan === 'buildings') {
   // building showcase: every building type (and each faction version) around the capital, some under construction,
   // some damaged and one collapsed; screenshots at close, default and far zoom plus a night shot; draw calls and triangles.

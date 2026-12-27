@@ -4,6 +4,13 @@
 
 A single-player browser RTS in an alternate 1860s American South and frontier. Three opening battles against the Union wear down your army (losses carry over), the Black Noon eclipse changes the world, and then the game opens into base building, territory and diplomacy across six factions.
 
+## Version 4.2
+The Compact Infantry soldier is rigged and animated like the Union infantryman, so both sides of a battle move the same way.
+- **Rig:** his original T-pose file was not in the project, so his game model (the three LODs made in 1.x) went onto the Union man's 24-joint rig: joints fitted to his own mesh (shoulders, elbows where the sleeve turns forward, wrists at the cuffs, hips, knees, ankles), weights carried over from the Union man's artist-weighted model bent onto his skeleton, closest surface point limited to the matching arm, leg or body. `tools/rig_soldier.mjs` writes `src/soldierSkin.js` (10 KB).
+- **Clips:** the Union man's 14 (idle at order arms, march at right shoulder shift, run, aim, fire, reload, kneel, kneeling aim/fire/reload, pinned, dig, two deaths), baked on his proportions and picked by the battle exactly as for the Union. He falls with a death clip and keeps his rifle, now a rifle musket with his bayonet fixed. His look is unchanged: same mesh, same texture atlas.
+- **Cost:** the same three LODs (1,600 / 650 / 260 triangles, plus about 200 for the rifle and spade) switched at 55 and 115 units; his rows sit in the Union man's bone texture (1,480 rows in all), so no new textures or shaders. Measured here with 240 Compact men (no GPU, software rendering, so only CPU numbers carry over): unit upkeep per frame 0.20 to 0.24 ms up close and 0.08 to 0.22 ms far away, draw calls unchanged. Without float vertex textures the old limb-swing soldier stays.
+- **Files:** `art/soldier/Compact_Infantry_Animated.glb` (LOD0 with all 14 clips and the rifle and spade as animated nodes, about 1.82 m tall, checked in Blender 5.3: 24 bones, 14 actions; `tools/export_soldier_glb.mjs`). Tools: `tools/soldier_preview.mjs` (contact sheet), `npm run test:soldier`, `npm run shots:soldier`, `tools/shot.mjs high solperf` (cost with a big Compact army).
+
 ## Version 4.1
 Mr. Pena's worker figures: a Black woman in a headwrap, an Irishman in a brown cap and a Black man in a brown jacket replace the old workers.
 - **Who uses them:** every faction's workers (Settlers, Pioneers, Farmers, Prospectors, Company Hands, Tenant Hands and the rest) and the Free Play Homesteaders. Each worker keeps one of the three figures for life, picked from its id, so a town has an even mix; heights vary a little (plus or minus 3%).
