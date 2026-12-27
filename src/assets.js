@@ -6,6 +6,8 @@ import { BUILDING_META, BUILDING_DATA } from './buildings.js';
 import { TREE_META, TREE_DATA } from './trees.js';
 import { UNION_META, UNION_DATA, UNION_TEX } from './union.js';
 import { makeUnionProps } from './unionAnim.js';
+import { WORKER_META, WORKER_DATA, WORKER_TEX } from './workers.js';
+import { makeWorkerProps } from './workerAnim.js';
 
 class Builder {
   constructor() { this.pos = []; this.nrm = []; this.col = []; this.part = []; this.limb = []; }
@@ -451,3 +453,51 @@ export function makeUnionGeos() {
   return _uCache;
 }
 export const UNION_TEX_URI = UNION_TEX;
+
+// ---------- Worker figures (4.1): Mr. Pena's workers on the same 24-joint rig, GPU-skinned like the Union infantryman ----------
+// One set of three LODs per figure (woman in a headwrap, Irishman in a brown cap, and any figure added later in
+// tools/pack_workers.mjs). Tools and the load are joints 24-29 (aPart 5: vertex coloured, no texture). His headgear is
+// marked team colour: aPart 1 on the textured LODs (instance colour times the texture), aPart 6 on the far LOD (no texture);
+// the upper clothing takes a lighter tint: aPart 7 (textured) and 8 (far LOD).
+let _wCache = null;
+export function makeWorkerGeos() {
+  if (_wCache) return _wCache;
+  const bin = atob(WORKER_DATA); const z = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) z[i] = bin.charCodeAt(i);
+  const raw = unzlibSync(z); const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const props = makeWorkerProps(), pv = props.bone.length;
+  _wCache = {};
+  for (const F of WORKER_META.figs) {
+    _wCache[F.key] = F.lods.map((L) => {
+      const P = new Int16Array(buf, L.p, L.n * 3), N = new Int8Array(buf, L.nr, L.n * 3), U = new Uint16Array(buf, L.u, L.n * 2), Jn = new Uint8Array(buf, L.j, L.n * 4), Wn = new Uint8Array(buf, L.w, L.n * 4), I = new Uint16Array(buf, L.i, L.ni), TM = new Uint8Array(buf, L.m, L.n);
+      const n = L.n + pv;
+      const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3).fill(1), part = new Float32Array(n), limb = new Float32Array(n);
+      const aj = new Float32Array(n * 4), aw = new Float32Array(n * 4);
+      for (let i = 0; i < L.n * 3; i++) { pos[i] = P[i] / 10000; nrm[i] = N[i] / 127; }
+      for (let i = 0; i < L.n * 2; i++) uv[i] = U[i] / 65535;
+      for (let i = 0; i < L.n * 4; i++) { aj[i] = Jn[i]; aw[i] = Wn[i] / 255; }
+      if (L.c) { const Cl = new Uint8Array(buf, L.c, L.n * 3); for (let i = 0; i < L.n * 3; i++) { const c = Cl[i] / 255; col[i] = c * c; } part.fill(5, 0, L.n); }
+      const ts = F.tint || 0.42; // clothing tint strength (stronger for a bareheaded figure, whose clothing is all the team colour he shows)
+      for (let i = 0; i < L.n; i++) if (TM[i] === 2) { if (L.c) part[i] = 8 + ts; else { part[i] = 7; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ts; } } // upper clothing: a lighter team tint
+      else if (TM[i]) { // headgear: team colour, keeping the texture's (or the baked colour's) shading
+        if (L.c) { const lum = col[i * 3] * 0.3 + col[i * 3 + 1] * 0.55 + col[i * 3 + 2] * 0.15; part[i] = 6; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.min(1, lum * 2.2); }
+        else { part[i] = 1; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 1.9; } }
+      for (let k = 0; k < pv; k++) { const i = L.n + k;
+        for (let c = 0; c < 3; c++) { pos[i * 3 + c] = props.pos[k * 3 + c]; nrm[i * 3 + c] = props.nrm[k * 3 + c]; col[i * 3 + c] = props.col[k * 3 + c]; }
+        part[i] = 5; limb[i] = props.limb[k]; aj[i * 4] = props.bone[k]; aw[i * 4] = 1; }
+      const idx = new Uint16Array(I.length + pv); idx.set(I); for (let k = 0; k < pv; k++) idx[I.length + k] = L.n + k;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('aPart', new THREE.BufferAttribute(part, 1)); g.setAttribute('aLimb', new THREE.BufferAttribute(limb, 1));
+      g.setAttribute('aJ', new THREE.BufferAttribute(aj, 4)); g.setAttribute('aW', new THREE.BufferAttribute(aw, 4));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.7, 0), 1.6);
+      g.userData.tris = idx.length / 3; g.userData.skinned = true;
+      return g;
+    });
+  }
+  return _wCache;
+}
+export const WORKER_FIGS = WORKER_META.figs.map(f => f.key);
+export const WORKER_TEX_URI = WORKER_TEX;

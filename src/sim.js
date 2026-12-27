@@ -2022,7 +2022,7 @@ export class Sim {
     t.lastHit = this.t;
     if (m.hp <= 0) {
       const i = t.m.indexOf(m); if (i >= 0) t.m.splice(i, 1);
-      this.ev.push({ k: 'die', f: t.f, role: t.role, x: m.x, z: m.z, hx: t.hx, hz: t.hz });
+      this.ev.push({ k: 'die', id: t.id, f: t.f, role: t.role, x: m.x, z: m.z, hx: t.hx, hz: t.hz });
       if (src) { src.vet += 0.25; this.factions[src.f].stats.kills++; if (src.nbk === 'correspondent') this.factions[src.f].influence += NOTABLES.correspondent.fx.killInf; } // 3.2: the papers print every man
       if (!t.m.length) {
         this.factions[t.f].stats.lost = (this.factions[t.f].stats.lost || 0) + 1;

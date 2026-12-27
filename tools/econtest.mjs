@@ -128,7 +128,9 @@ function runMode(label, start) {
   sel([ws[0]]); frames(8);
   ok(/Chopping|Carrying|walking/.test($('selinfo').textContent), `${label}: selection panel says what the worker is doing (${$('selinfo').querySelector('[data-x="st"]')?.textContent.trim().slice(0, 60)})`);
   // the load on the worker's back reaches the GPU (skin index + 10 x resource)
-  const wm = rnd.uMeshes.worker; let packed = false; if (wm) { const A = wm.geometry.attributes.aAnim.array; for (let i = 0; i < wm.count; i++) if (A[i * 3 + 2] >= 10 || A[i * 3 + 1] > 1.5) packed = true; }
+  // 4.1: the worker figures (wk_<figure><lod> meshes) get the load code in aAnim.z and a work clip in their skinned pose
+  let packed = false; for (const k in rnd.uMeshes) { if (k !== 'worker' && !k.startsWith('wk_')) continue; const wm = rnd.uMeshes[k]; const A = wm.geometry.attributes.aAnim.array; for (let i = 0; i < wm.count; i++) if (A[i * 3 + 2] >= 10 || A[i * 3 + 1] > 1.5) packed = true; }
+  if (rnd.wAnimSt) for (const w of ws) { const a = w.m[0] && rnd.wAnimSt.get(w.m[0]); if (a && ['chop', 'mine', 'hoe', 'butcher', 'build', 'carry'].includes(a.c)) packed = true; }
   ok(packed, `${label}: work swing and carried load are sent to the worker mesh`);
 
   // 6. a used-up node: the worker moves on to the nearest tree of the same kind by itself

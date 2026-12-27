@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { W, H, CELL, GW, GH, WATER_Y } from './map.js';
 import { trainPos, trainIndex } from './trains.js';
 import { FACTIONS, F, ROLES, BUILDINGS, BIOMES } from './data.js';
-import { makeUnitGeos, makeBlenderBuildingGeos, makeBlenderTreeGeos, makeNatureGeos, makeSoldierGeos, SOLDIER_META, SOLDIER_TEX_URI, makeUnionGeos, UNION_TEX_URI } from './assets.js';
+import { makeUnitGeos, makeBlenderBuildingGeos, makeBlenderTreeGeos, makeNatureGeos, makeSoldierGeos, SOLDIER_META, SOLDIER_TEX_URI, makeUnionGeos, UNION_TEX_URI, makeWorkerGeos, WORKER_FIGS, WORKER_TEX_URI } from './assets.js';
+import { bakeWorkerClips, FPS as WORKER_FPS } from './workerAnim.js';
+import { WORKER_META } from './workers.js';
 import { bakeUnionClips, FPS as UNION_FPS } from './unionAnim.js';
 import { UNION_META } from './union.js';
 import { FX } from './fx.js';
@@ -38,6 +40,15 @@ const UNION_BLEND = 0.18, UNION_BLEND_SLOW = 0.35; // crossfade between clips (s
 const UNION_CAP = { union0: 240, union1: 600, union2: 900 };
 let _unionBake = null; // clips are built from code once per page (a few ms)
 const unionBake = () => _unionBake || (_unionBake = bakeUnionClips(UNION_META));
+// 4.1: workers and Homesteaders use Mr. Pena's worker figures (woman in a headwrap, Irishman in a brown cap, ...), GPU-skinned
+// the same way from their own bone texture. Each worker keeps one figure for life (picked from its id). Mesh keys: wk_<fig><lod>.
+const WORKER_LOD = [24, 60]; // camera distance for LOD0 -> LOD1 -> LOD2 (scaled by the quality preset)
+const WORKER_CAP = [160, 400, 600];
+const WORKER_ROLES = new Set(['worker', 'homesteader']);
+const WORK_CLIP = [null, 'chop', 'mine', 'hoe', 'butcher', 'build']; // s.working: 1 chop, 2 dig/mine, 3 hoe, 4 butcher, 5 hammer
+let _workerBake = null;
+const workerBake = () => _workerBake || (_workerBake = bakeWorkerClips(WORKER_META));
+const figOf = (id) => WORKER_FIGS[Math.floor((Math.imul((id | 0) + 7, 2654435761) >>> 0) / 4294967296 * WORKER_FIGS.length)]; // high bits: an even mix
 // Selection highlight (2.3): the UI palette's gold (--gold #d8b04a) for your own units and buildings, its red lightened
 // (#c8463a) for anyone else's, warm ink (--ink #f0e6d0, dimmed) for hover. Stored before tone mapping, so after ACES at
 // the day exposure they show on screen as those hex colours (night exposure makes them a touch brighter).
@@ -99,13 +110,16 @@ function patchModel(mat, opts = {}) {
       vColor = color;
       #ifdef USE_INSTANCING_COLOR
         if (aPart > 0.5 && aPart < 1.5) vColor = instanceColor * color.r;
+        if (aPart > 5.5 && aPart < 6.5) vColor = instanceColor * color.r; // 4.1: team-coloured headgear on the far worker LOD
+        if (aPart > 6.5 && aPart < 7.5) vColor = mix(vec3(1.0), instanceColor * 1.9, color.r); // and a lighter tint on the clothing (strength in color.r)
+        if (aPart > 7.5) vColor = mix(color, instanceColor * (dot(color, vec3(0.3, 0.55, 0.15)) * 1.9), aPart - 8.0); // far LOD: strength in the fraction
       #endif
       ${opts.anim ? `if (aPart > 1.5 && aPart < 2.5) vColor = skinTone(mod(aAnim.z, 10.0));
       if (abs(aLimb) > 6.5) { float ct = mod(floor(aAnim.z / 10.0 + 0.01), 10.0);
         vColor *= ct < 1.5 ? vec3(0.86,0.70,0.36) : ct < 2.5 ? vec3(0.55,0.36,0.2) : ct < 3.5 ? vec3(0.78,0.8,0.84) : vec3(0.55,0.9,1.0); }` : 'if (aPart > 1.5 && aPart < 2.5) vColor = skinTone(1.0);'}
       vEmit = (aPart > 2.5 && aPart < 3.5) ? 1.0 : (aPart > 3.5 && aPart < 4.5) ? uNight * 1.6 : (aPart > 4.5) ? 0.35 : 0.0;
       if (aPart > 3.5 && aPart < 4.5) vColor = mix(vColor, vec3(1.0,0.72,0.35), uNight);
-      ${opts.skin ? 'vProp = step(4.5, aPart); if (vProp > 0.5) vEmit = 0.0;' : ''}`)
+      ${opts.skin ? 'vProp = step(4.5, aPart); if (aPart > 6.5 && aPart < 7.5) vProp = 0.0; if (vProp > 0.5 || aPart > 6.5) vEmit = 0.0;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       ${opts.bld ? 'vObjY = position.y; vBld = aBld; vWp = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;' : ''}
       ${opts.anim ? `
@@ -598,13 +612,17 @@ export class Renderer {
     // (AoE-style). Drawn in the opaque pass before the units themselves (renderOrder), so a unit never tints itself.
     this.unionOn = this.unionSupported();
     if (this.unionOn) { makeUnionGeos().forEach((g, i) => { this.UG['union' + i] = g; }); this.buildUnionSkin(); }
+    this.workersOn = this.unionOn && !(typeof window !== 'undefined' && window.ASHES_NO_WORKERS);
+    if (this.workersOn) { const WG = makeWorkerGeos(); for (const f of WORKER_FIGS) WG[f].forEach((g, i) => { this.UG['wk_' + f + i] = g; }); this.buildWorkerSkin(); }
     this.xMat = this.xrayMat(null);
     this.uOW = { value: 0.0015 };
     this.oMat = this.outlineMat(null);
     if (this.unionOn) { const sk = this.uSkin; this.xSkMat = this.xrayMat(sk); this.oSkMat = [this.outlineMat(sk, true), this.outlineMat(sk, false)]; }
+    if (this.workersOn) { const sk = this.wSkin; this.wXMat = this.xrayMat(sk); this.wOMat = [this.outlineMat(sk, true), this.outlineMat(sk, false)]; }
     this.oMeshes = {}; this.outN = {};
     this.uMeshes = {}; this.uCap = {};
     const CAP = Object.assign({ man: 900, worker: 500, ghoul: 500, soldier0: 240, soldier1: 600, soldier2: 600 }, UNION_CAP);
+    if (this.workersOn) for (const f of WORKER_FIGS) WORKER_CAP.forEach((c, i) => { CAP['wk_' + f + i] = c; });
     for (const k in this.UG) this.makeUnitMesh(k, CAP[k] || 160);
     this.buildCorpses();
   }
@@ -708,6 +726,49 @@ export class Renderer {
     const bl = 1 - (this.time - st.b0) / st.bd;
     out[oi] = row; out[oi + 1] = Math.floor(st.pr); out[oi + 2] = bl > 0 ? smoothstep01(bl) : 0;
   }
+  // ---- worker figures (4.1) ----
+  buildWorkerSkin() {
+    const B = workerBake();
+    const t = new THREE.DataTexture(B.data, B.width, B.rows, THREE.RGBAFormat, THREE.FloatType);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    this.wBone = { value: t }; this.wBoneSize = { value: new THREE.Vector2(B.width, B.rows) }; this.wClips = B.clips;
+    this.wSkin = { tex: this.wBone, size: this.wBoneSize };
+    this.wAnimSt = new WeakMap(); this.workerTex = {}; this.workerMats = []; this.wMat = {}; this.wCMat = {};
+    for (const f of WORKER_FIGS) {
+      const ph = new THREE.DataTexture(new Uint8Array([110, 96, 84, 255]), 1, 1); ph.colorSpace = THREE.SRGBColorSpace; ph.needsUpdate = true; this.workerTex[f] = ph;
+      const mats = [];
+      const mk = (lerp, rough) => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: ph, roughness: rough, metalness: 0.0 });
+        m.userData = { uTime: this.uTime, uNight: this.uNight, uGlow: this.uGlow }; mats.push(m); this.workerMats.push(m); return patchModel(m, { anim: true, skin: this.wSkin, lerp, key: 's' + rough }); };
+      this.wMat[f] = [mk(true, 0.85), mk(false, 0.85)]; this.wCMat[f] = mk(false, 0.95);
+      new THREE.ImageLoader().load(WORKER_TEX_URI[f], (img) => {
+        if (this.disposed) return;
+        const tex = new THREE.Texture(img); tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = Math.min(4, this.r.capabilities.getMaxAnisotropy()); tex.needsUpdate = true;
+        this.workerTex[f] = tex; for (const m of mats) { m.map = tex; m.needsUpdate = true; }
+      });
+    }
+    const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    dm.onBeforeCompile = (sh) => patchSkin(sh, false, this.wBone, this.wBoneSize); dm.customProgramCacheKey = () => 'unionskin-depth';
+    this.wDMat = dm;
+  }
+  workerRow(fig, clip, t) {
+    const c = this.wClips[fig][clip], f = t * WORKER_FPS;
+    return c.loop ? c.start + ((f % c.len) + c.len) % c.len : c.start + Math.min(c.len - 1, Math.max(0, f));
+  }
+  // Which clip a worker plays, from what the simulation already tracks: walking (with a load or not), the work at hand, a fight.
+  workerPose(s, mem, fig, out, oi) {
+    let st = this.wAnimSt.get(mem), clip, t;
+    const off = (mem.walk || 0) * 3.7;
+    if (mem.mv) { clip = s.carry && s.carry.a > 0.5 ? 'carry' : 'walk'; t = (mem.walk || 0) * 0.35; }
+    else if (s.working && WORK_CLIP[s.working]) { clip = WORK_CLIP[s.working]; t = this.time + off; }
+    else if (s.target) { clip = 'chop'; t = this.time + off; } // a worker cornered: swings whatever is in hand
+    else { clip = 'idle'; t = this.time + off; }
+    const row = this.workerRow(fig, clip, t);
+    if (!st) { st = { c: clip, row, pr: row, b0: -9, bd: UNION_BLEND }; this.wAnimSt.set(mem, st); }
+    else if (st.c !== clip) { st.pr = st.row; st.b0 = this.time; st.bd = clip === 'butcher' || st.c === 'butcher' ? UNION_BLEND_SLOW : UNION_BLEND; st.c = clip; }
+    st.row = row;
+    const bl = 1 - (this.time - st.b0) / st.bd;
+    out[oi] = row; out[oi + 1] = Math.floor(st.pr); out[oi + 2] = bl > 0 ? smoothstep01(bl) : 0;
+  }
   garPost(s, mem) { const b = this.sim.bById.get(s.gar), d = b && this.sim.garDef(b); return d ? d.posts[mem.post] || null : null; }
   buildCorpses() {
     const cmat = this.modelMat({ anim: true, rough: 0.9 });
@@ -723,6 +784,14 @@ export class Renderer {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aSk', a);
       this.cMeshes.union = { m, list: [] };
     }
+    if (this.workersOn) for (const f of WORKER_FIGS) { // 4.1: a worker falls with the death clip, then lies there
+      const geo = this.UG['wk_' + f + '1'].clone(), m = this.inst(geo, this.wCMat[f], 200, false, true);
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3);
+      geo.setAttribute('aAnim', new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3));
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aSk', a);
+      m.customDepthMaterial = this.wDMat;
+      this.cMeshes['wk_' + f] = { m, list: [], fig: f };
+    }
   }
   meshOf(role, f) {
     const lk = this.sim.lookKey(f);
@@ -731,25 +800,34 @@ export class Renderer {
     return meshOf(role, f);
   }
   makeUnitMesh(k, cap, mat) {
-    if (this.uMeshes[k]) { const old = this.uMeshes[k]; this.scene.remove(old); if (old.userData.xray) { this.scene.remove(old.userData.xray); if (old.userData.xray.geometry !== old.geometry) old.userData.xray.geometry.dispose(); } old.geometry.dispose(); }
+    if (this.uMeshes[k]) { const old = this.uMeshes[k]; this.scene.remove(old); if (old.userData.shTwin) { this.scene.remove(old.userData.shTwin); old.userData.shTwin.geometry.dispose(); } if (old.userData.xray) { this.scene.remove(old.userData.xray); if (old.userData.xray.geometry !== old.geometry) old.userData.xray.geometry.dispose(); } old.geometry.dispose(); }
     if (this.oMeshes[k]) { const old = this.oMeshes[k]; this.scene.remove(old); old.geometry.dispose(); }
-    const g = this.UG[k].clone(), sk = k.startsWith('union'), lerp = k === 'union0'; // frame blending only up close; 30 fps steps don't show further out
+    const wk = k.startsWith('wk_'), wf = wk ? k.slice(3, -1) : null;
+    const g = this.UG[k].clone(), sk = k.startsWith('union') || wk, lerp = k === 'union0' || (wk && k.endsWith('0')); // frame blending only up close; 30 fps steps don't show further out
     const anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); anim.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAnim', anim);
     if (sk) { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aSk', a); }
-    const m = this.inst(g, mat || (sk ? this.uSkMat[lerp ? 0 : 1] : k.startsWith('soldier') ? this.sMat : this.uMat), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    const m = this.inst(g, mat || (wk ? this.wMat[wf][lerp ? 0 : 1] : sk ? this.uSkMat[lerp ? 0 : 1] : k.startsWith('soldier') ? this.sMat : this.uMat), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage);
     m.renderOrder = 0.6;
-    if (sk) m.customDepthMaterial = this.dSkMat;
+    if (sk) m.customDepthMaterial = wk ? this.wDMat : this.dSkMat;
+    if (wk && m.castShadow && !k.endsWith('2')) { // 4.1: near workers cast their shadow with the far LOD (a third of the vertices), from a twin
+      m.castShadow = false;               // that draws nothing on screen and shares the instance data
+      const sg = this.UG['wk_' + wf + '2'].clone(); sg.setAttribute('aAnim', anim); sg.setAttribute('aSk', g.attributes.aSk);
+      const t = new THREE.InstancedMesh(sg, this.wNoDraw || (this.wNoDraw = new THREE.ShaderMaterial({ vertexShader: 'void main(){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' })), cap);
+      t.instanceMatrix = m.instanceMatrix; t.castShadow = true; t.receiveShadow = false; t.frustumCulled = false; t.count = 0; t.customDepthMaterial = this.wDMat;
+      this.scene.add(t); m.userData.shTwin = t;
+    }
     if (this.xMat) { // silhouette twin: same geometry, matrices, colours and animation; only its material differs
       let xg = g; // the Union's see-through silhouette is dithered and flat: draw it with the far LOD, sharing the instance data
-      if (sk && k !== 'union2') { xg = this.UG.union2.clone(); xg.setAttribute('aAnim', anim); xg.setAttribute('aSk', g.attributes.aSk); }
-      const x = new THREE.InstancedMesh(xg, sk ? this.xSkMat : this.xMat, cap); x.instanceMatrix = m.instanceMatrix; x.instanceColor = m.instanceColor;
+      const far = wk ? 'wk_' + wf + '2' : 'union2';
+      if (sk && k !== far) { xg = this.UG[far].clone(); xg.setAttribute('aAnim', anim); xg.setAttribute('aSk', g.attributes.aSk); }
+      const x = new THREE.InstancedMesh(xg, wk ? this.wXMat : sk ? this.xSkMat : this.xMat, cap); x.instanceMatrix = m.instanceMatrix; x.instanceColor = m.instanceColor;
       x.count = 0; x.frustumCulled = false; x.renderOrder = 0.5; this.scene.add(x); m.userData.xray = x;
     }
     if (this.oMat) { // outline twin: its own compact list of selected figures
       const og = this.UG[k].clone(); og.setAttribute('aOutN', this.outlineNormals(k));
       const oa = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); oa.setUsage(THREE.DynamicDrawUsage); og.setAttribute('aAnim', oa);
       if (sk) { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); a.setUsage(THREE.DynamicDrawUsage); og.setAttribute('aSk', a); }
-      const o = new THREE.InstancedMesh(og, sk ? this.oSkMat[lerp ? 0 : 1] : this.oMat, cap); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+      const o = new THREE.InstancedMesh(og, wk ? this.wOMat[lerp ? 0 : 1] : sk ? this.oSkMat[lerp ? 0 : 1] : this.oMat, cap); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
       o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor.setUsage(THREE.DynamicDrawUsage);
       o.count = 0; o.visible = false; o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0.65;
       this.scene.add(o); this.oMeshes[k] = o;
@@ -957,9 +1035,9 @@ export class Renderer {
           if (!sim.visibleAt(e.x, e.z)) break;
           const R = ROLES[e.role];
           if (R.hollow) { fx.rise(e.x, e.z); break; }
-          const k = corpseKey(this.meshOf(e.role, e.f)); const cm = this.cMeshes[k];
+          let k = corpseKey(this.meshOf(e.role, e.f)); if (k === 'worker' && this.workersOn && WORKER_ROLES.has(e.role)) k = 'wk_' + figOf(e.id); const cm = this.cMeshes[k];
           if (cm) cm.list.push({ x: e.x, z: e.z, yaw: Math.atan2(e.hx, e.hz) + (Math.random() - 0.5), f: e.f, t: 45, skin: Math.floor(Math.random() * 5),
-            clip: k === 'union' ? (Math.random() < 0.55 ? 'death1' : 'death2') : null, t0: this.time });
+            clip: k === 'union' ? (Math.random() < 0.55 ? 'death1' : 'death2') : cm.fig ? 'death' : null, t0: this.time });
           if (cm && cm.list.length > 190) cm.list.shift();
           break;
         }
@@ -1118,16 +1196,19 @@ export class Renderer {
     const need = {};
     let gi = 0; const GM = this.glowMarks ? this.glowMarks.instanceMatrix.array : null, gt = this.time;
     const cp = this.camera.position, l0 = (SOLDIER_LOD[0] * this.Q.lod) ** 2, l1 = (SOLDIER_LOD[1] * this.Q.lod) ** 2, u0 = (UNION_LOD[0] * this.Q.lod) ** 2, u1 = (UNION_LOD[1] * this.Q.lod) ** 2;
+    const w0 = (WORKER_LOD[0] * this.Q.lod) ** 2, w1 = (WORKER_LOD[1] * this.Q.lod) ** 2;
     for (const s of sim.squads) {
       if (!sim.seen(s)) continue; // fog of war, and enemies hidden in cover (2.4)
       let k = this.meshOf(s.role, s.f);
-      if (k === 'soldier' || k === 'union') { const dx = s.x - cp.x, dy = this.heightAt(s.x, s.z) - cp.y, dz = s.z - cp.z, d2 = dx * dx + dy * dy + dz * dz; k += d2 < (k === 'union' ? u0 : l0) ? '0' : d2 < (k === 'union' ? u1 : l1) ? '1' : '2'; }
-      const sk = k.charCodeAt(0) === 117 && k.startsWith('union'); let SK = null, OSK = null;
+      let wfig = null;
+      if (k === 'worker' && this.workersOn && WORKER_ROLES.has(s.role)) { wfig = figOf(s.id); const dx = s.x - cp.x, dy = this.heightAt(s.x, s.z) - cp.y, dz = s.z - cp.z, d2 = dx * dx + dy * dy + dz * dz; k = 'wk_' + wfig + (d2 < w0 ? '0' : d2 < w1 ? '1' : '2'); }
+      else if (k === 'soldier' || k === 'union') { const dx = s.x - cp.x, dy = this.heightAt(s.x, s.z) - cp.y, dz = s.z - cp.z, d2 = dx * dx + dy * dy + dz * dz; k += d2 < (k === 'union' ? u0 : l0) ? '0' : d2 < (k === 'union' ? u1 : l1) ? '1' : '2'; }
+      const sk = !!wfig || (k.charCodeAt(0) === 117 && k.startsWith('union')); let SK = null, OSK = null;
       const m = this.uMeshes[k]; if (!m) continue;
       const yaw = Math.atan2(s.hx, s.hz);
       const R = ROLES[s.role]; const c = this.team[s.f] || this.team[6];
       const A = m.geometry.attributes.aAnim.array, M = m.instanceMatrix.array, C = m.instanceColor.array;
-      const sc = (R.hollow && s.role === 'colossus' ? 1 : s.role === 'elder' ? 1.05 : 1) * 1.35;
+      const sc = (R.hollow && s.role === 'colossus' ? 1 : s.role === 'elder' ? 1.05 : wfig ? 0.97 + 0.06 * (((s.id | 0) * 37) % 11) / 10 : 1) * 1.35; // workers vary a little in height
       // selected: +100 (yours) / +200 (anyone else's) in aAnim.z tints the see-through silhouette; figures are copied to the outline twin
       const sel = this.selected.has(s.id) ? (s.f === sim.player ? 1 : 2) : 0;
       const om = sel ? this.oMeshes[k] : null, oc = sel === 1 ? SEL_OWN : SEL_ENEMY;
@@ -1158,7 +1239,7 @@ export class Renderer {
         const wk = !mem.mv && s.working ? s.working : 0;
         A[i * 3] = wk ? this.time * (wk === 3 ? 4.5 : 6.5) + mem.walk : mem.walk * 2.2; A[i * 3 + 1] = wk ? 1 + wk : mem.mv ? 1 : 0;
         A[i * 3 + 2] = (mem.skin ?? 2) + (s.carry && s.carry.a > 0.5 ? CARRY_CODE[s.carry.t] || 0 : 0);
-        if (sk) { A[i * 3] = 0; A[i * 3 + 1] = 0; this.unionPose(s, mem, SK, i * 3, mi); }
+        if (sk) { A[i * 3] = 0; A[i * 3 + 1] = 0; if (wfig) this.workerPose(s, mem, wfig, SK, i * 3); else this.unionPose(s, mem, SK, i * 3, mi); }
         mi++;
         C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b;
         if (sel) {
@@ -1174,7 +1255,7 @@ export class Renderer {
       if (s.moving && (s.role === 'cav' || s.role === 'hound' || s.role === 'titan' || s.role === 'art') && Math.random() < 0.35 && Math.abs(s.x - this.cam.x) < 90) this.fx.dust(s.x - s.hx * 2, s.z - s.hz * 2, s.role === 'titan' ? 1.5 : 1);
       if ((s.role === 'root' || s.role === 'elder') && Math.random() < 0.08) { const mm = s.m[0]; if (mm) this.fx.glow(mm.x + 0.4, this.heightAt(mm.x, mm.z) + 1.7, mm.z, 0.55, 0.95, 1, 1, 0.3, 0.4, 0.8, 0.6); }
     }
-    for (const k in this.uMeshes) { const m = this.uMeshes[k]; m.count = Math.min(cnt[k], this.uCap[k]); m.visible = m.count > 0; if (m.userData.xray) { m.userData.xray.count = m.count; m.userData.xray.visible = m.count > 0; } m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aAnim.needsUpdate = true;
+    for (const k in this.uMeshes) { const m = this.uMeshes[k]; m.count = Math.min(cnt[k], this.uCap[k]); m.visible = m.count > 0; if (m.userData.xray) { m.userData.xray.count = m.count; m.userData.xray.visible = m.count > 0; } if (m.userData.shTwin) { m.userData.shTwin.count = m.count; m.userData.shTwin.visible = m.count > 0; } m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aAnim.needsUpdate = true;
       const ska = m.geometry.attributes.aSk; if (ska && m.count) { ska.needsUpdate = true; ska.clearUpdateRanges && ska.clearUpdateRanges(); ska.addUpdateRange && ska.addUpdateRange(0, m.count * 3); }
       const o = this.oMeshes[k]; if (o) { const n = Math.min(ocnt[k], this.uCap[k]); if (n || o.count) { o.instanceMatrix.needsUpdate = true; o.instanceColor.needsUpdate = true; o.geometry.attributes.aAnim.needsUpdate = true; if (o.geometry.attributes.aSk) o.geometry.attributes.aSk.needsUpdate = true; } o.count = n; o.visible = n > 0; } }
     for (const k in need) this.makeUnitMesh(k, Math.ceil(this.uCap[k] * 1.8));
@@ -1190,7 +1271,7 @@ export class Renderer {
         if (c.clip) this.setM(M, i, c.x, this.heightAt(c.x, c.z) - sink, c.z, c.yaw, 1.35);
         else this.setM(M, i, c.x, this.heightAt(c.x, c.z) + 0.15 - sink, c.z, c.yaw, 1, 1, 1);
         A[i * 3] = 0; A[i * 3 + 1] = 0; A[i * 3 + 2] = c.skin;
-        if (c.clip) { const SKc = m.geometry.attributes.aSk.array; SKc[i * 3] = this.unionRow(c.clip, this.time - c.t0); SKc[i * 3 + 1] = 0; SKc[i * 3 + 2] = 0; }
+        if (c.clip) { const SKc = m.geometry.attributes.aSk.array; SKc[i * 3] = cm.fig ? this.workerRow(cm.fig, c.clip, this.time - c.t0) : this.unionRow(c.clip, this.time - c.t0); SKc[i * 3 + 1] = 0; SKc[i * 3 + 2] = 0; }
         const tc = this.team[c.f] || this.team[6]; C[i * 3] = tc.r * 0.6; C[i * 3 + 1] = tc.g * 0.6; C[i * 3 + 2] = tc.b * 0.6; i++;
       }
       m.count = i; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aAnim.needsUpdate = true;
@@ -1310,6 +1391,7 @@ export class Renderer {
     walk(this.scene); pools.forEach(walk);
     if (this.UG) for (const k in this.UG) geo(this.UG[k]); // shared unit geometries cloned into the instanced meshes
     tex(this.soldierTex); (this.soldierMats || []).forEach(mat); mat(this.bDepth);
+    if (this.wBone) { tex(this.wBone.value); for (const f in this.workerTex) tex(this.workerTex[f]); (this.workerMats || []).forEach(mat); [this.wDMat, this.wXMat, this.wNoDraw, ...(this.wOMat || [])].forEach(mat); }
     if (this.uBone) { tex(this.uBone.value); tex(this.unionTex); (this.unionMats || []).forEach(mat); [this.dSkMat, this.xSkMat, ...(this.oSkMat || [])].forEach(mat); }
     // textures that only live in onBeforeCompile uniforms (terrain fog/territory maps, water depth) are reachable from here
     for (const k of Object.keys(this)) {

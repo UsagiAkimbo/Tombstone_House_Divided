@@ -259,6 +259,73 @@ if (plan === 'probe') {
   R.cam.tdist = R.cam.dist = 55; frames(20); shot(`workers_${quality}_default`);
   console.log('stats', JSON.stringify(R.stats()), 'xray meshes drawn', Object.values(R.uMeshes).filter(m => m.userData.xray && m.userData.xray.visible).length);
   console.log('worker states', ws.map(w => `${w.order.type}/${w.order.st}/${w.working}/${w.carry ? w.carry.a.toFixed(0) : 0}`).join(' '));
+} else if (plan === 'wk41') {
+  // 4.1: Mr. Pena's worker figures close up at each job (trees hidden for the close-ups), then the usual RTS view
+  if ($('mSeed')) $('mSeed').value = '777';
+  game.startSandbox({ seed: 777, campaign: false }); frames(3);
+  const sim = game.sim, R = game.renderer, P = sim.player, th = sim.bById.get(sim.factions[P].capital);
+  console.log('workersOn', R.workersOn, 'figs', R.wClips && Object.keys(R.wClips).join(','));
+  { // jsdom loads no images: decode the figures' albedo here and hand it to their materials, as the browser would
+    const { WORKER_TEX } = await import('../src/workers.js'); const sharp = (await import('sharp')).default; const THREE = await import('three');
+    for (const f in WORKER_TEX) { const { data, info } = await sharp(Buffer.from(WORKER_TEX[f].split(',')[1], 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const t = new THREE.DataTexture(new Uint8Array(data), info.width, info.height); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
+      for (const m of R.workerMats) if (m.map === R.workerTex[f]) { m.map = t; m.needsUpdate = true; } R.workerTex[f] = t; } }
+  sim.factions[P].res.food += 600; sim.factions[P].res.wood += 400; for (let i = 0; i < 6; i++) sim.cmdTrain(th.id, 'worker');
+  for (let i = 0; i < 20 * 40; i++) sim.step(0.05);
+  const ws = sim.squads.filter(q => q.f === P && q.role === 'worker');
+  const types = ['tree', 'herd', 'silver', 'tree', 'silver', 'tree', 'herd', 'tree', 'tree', 'tree', 'tree'];
+  ws.forEach((w, i) => { const n = sim.nearestNode(types[i % types.length], th.x, th.z); if (n) sim.cmdGather([w.id], n.id); });
+  for (let i = 0; i < 20 * 30; i++) sim.step(0.05); sim.ev.length = 0;
+  R.updateFog = function () { const D = this.fogData; for (let k = 0; k < D.length; k += 4) { D[k] = 255; D[k + 1] = 255; } this.fogTex.needsUpdate = true; }; R.updateFog();
+  frames(5);
+  const hideTrees = (h) => R.treeMeshes.forEach(l => l.forEach(m => { m.userData.hid = h; })); const ou = R.updateTrees ? R.updateTrees.bind(R) : null;
+  if (ou) R.updateTrees = function (...a) { ou(...a); if (this._hideT) this.treeMeshes.forEach(l => l.forEach(m => { m.visible = false; if (m.userData.xray) m.userData.xray.visible = false; })); };
+  R._hideT = true;
+  const seenJob = new Set(); let n = 0;
+  for (const w of ws) {
+    const job = w.order && w.order.type === 'gather' ? (w.moving ? (w.carry && w.carry.a > 0.5 ? 'carry' : 'walk') : 'work' + w.working) : 'idle';
+    if (seenJob.has(job) || n >= 6) continue; seenJob.add(job); n++;
+    R.lookAt(w.x, w.z, true); R.cam.tdist = R.cam.dist = 11; frames(6);
+    shot(`wk41_${job}_${quality}`);
+    const st = R.wAnimSt.get(w.m[0]); console.log(job, 'clip', st && st.c, 'fig', R.meshOf(w.role, w.f));
+  }
+  { // showcase: a row of workers at every job, two factions (paused, so the poses hold)
+    const other = sim.factions.findIndex((f, i) => i !== P && f && !f.hollow && f.key !== sim.factions[P].key); const row = [];
+    const jobs = ['idle', 'walk', 'carry', 1, 2, 3, 4, 5, 'carry', 'walk', 1, 2];
+    const bx = th.x + 14, bz = th.z + 16;
+    jobs.forEach((j, i) => { const s = sim.spawnSquad(i % 2 ? (other >= 0 ? other : P) : P, 'worker', bx + (i % 6) * 2.6, bz + Math.floor(i / 6) * 3.4); s.hx = 0.5; s.hz = 0.86; row.push([s, j]); });
+    sim.paused = true; game.paused = true;
+    const setJ = () => { for (const [s, j] of row) { const m = s.m[0]; s.order = { type: 'idle' }; s.target = null;
+      if (j === 'walk' || j === 'carry') { m.mv = 1; s.moving = true; m.walk = (m.walk || 0) + 0.05; s.working = 0; s.carry = j === 'carry' ? { t: ['wood', 'food', 'silver', 'glass'][Math.floor(Math.random() * 4)], a: 8 } : null; }
+      else { m.mv = 0; s.moving = false; s.working = j === 'idle' ? 0 : j; s.carry = null; } } };
+    const ou2 = R.syncUnits.bind(R); R.syncUnits = function (dt) { setJ(); return ou2(dt); };
+    R.lookAt(bx + 6.5, bz + 1.7, true); R.cam.tdist = R.cam.dist = 15; frames(8); shot(`wk41_row_close_${quality}`);
+    frames(7); shot(`wk41_row_close2_${quality}`);
+    R.cam.tdist = R.cam.dist = 34; frames(8); shot(`wk41_row_mid_${quality}`);
+    R._hideT = false; R.cam.tdist = R.cam.dist = 55; frames(8); shot(`wk41_row_far_${quality}`);
+    R.syncUnits = ou2; sim.paused = false; game.paused = false; for (const [s] of row) { s.m.length = 0; }
+  }
+  R._hideT = false;
+  const cx = ws.reduce((a, w) => a + w.x, 0) / ws.length, cz = ws.reduce((a, w) => a + w.z, 0) / ws.length;
+  R.lookAt(cx, cz, true); R.cam.tdist = R.cam.dist = 30; frames(20); shot(`wk41_close_${quality}`);
+  R.cam.tdist = R.cam.dist = 55; frames(20); shot(`wk41_default_${quality}`);
+  console.log('stats', JSON.stringify(R.stats()));
+  console.log('worker states', ws.map(w => `${w.order.type}/${w.order.st}/${w.working}/${w.carry ? w.carry.a.toFixed(0) : 0}`).join(' '));
+} else if (plan === 'wkperf') {
+  // 4.1: cost of many workers. Same scene for any build: N workers by the Town Hall, a third walking, a third gathering.
+  game.startSandbox({ seed: 777, campaign: false }); frames(3);
+  const sim = game.sim, R = game.renderer, P = sim.player, th = sim.bById.get(sim.factions[P].capital), N = +(process.env.NW || 240);
+  R.updateFog = function () { const D = this.fogData; for (let k = 0; k < D.length; k += 4) { D[k] = 255; D[k + 1] = 255; } this.fogTex.needsUpdate = true; }; R.updateFog();
+  const ids = []; for (let i = 0; i < N; i++) { const s = sim.spawnSquad(P, 'worker', th.x + 10 + (i % 16) * 1.6, th.z + 10 + Math.floor(i / 16) * 1.6); ids.push(s.id); }
+  const tr = sim.nearestNode('tree', th.x, th.z);
+  sim.cmdMove(ids.filter((_, i) => i % 3 === 0), th.x - 30, th.z + 25, false); if (tr) sim.cmdGather(ids.filter((_, i) => i % 3 === 1), tr.id);
+  for (let i = 0; i < 40; i++) sim.step(0.05);
+  for (const d of [30, 55]) {
+    R.lookAt(th.x + 22, th.z + 22, true); R.cam.tdist = R.cam.dist = d; frames(10);
+    let t0 = performance.now ? 0 : 0; const T = Date.now; let a = T(); for (let i = 0; i < 200; i++) R.syncUnits(1 / 60); const sy = (T() - a) / 200;
+    a = T(); frames(15); const fr = (T() - a) / 15;
+    console.log(`dist ${d}: syncUnits ${sy.toFixed(3)} ms, frame (software GL) ${fr.toFixed(1)} ms`, JSON.stringify(R.stats()));
+  }
 } else if (plan === 'buildings') {
   // building showcase: every building type (and each faction version) around the capital, some under construction,
   // some damaged and one collapsed; screenshots at close, default and far zoom plus a night shot; draw calls and triangles.
