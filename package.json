@@ -1,6 +1,6 @@
 {
   "name": "tombstone-house-divided",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "description": "Tombstone: House Divided, a browser RTS (three.js)",
   "main": "src/main.js",
   "scripts": {
@@ -42,7 +42,10 @@
     "shots:interiors": "xvfb-run -a node tools/shot.mjs high interiors",
     "test:tech": "node tools/techtest.mjs",
     "test:monuments": "node tools/montest.mjs",
-    "test:selpanel": "xvfb-run -a node tools/selpaneltest.mjs"
+    "test:selpanel": "xvfb-run -a node tools/selpaneltest.mjs",
+    "test:lens": "node tools/lenstest.mjs",
+    "pack:rooms": "node tools/pack_rooms.mjs",
+    "shots:lens": "xvfb-run -a node tools/shot.mjs high lens"
   },
   "keywords": [],
   "author": "",

@@ -493,6 +493,53 @@ if (plan === 'probe') {
   console.log('FLOORS', [...$('selinfo').querySelectorAll('[data-floor]')].map(e => e.textContent).join(' | '));
   shot(`int_${quality}_hq_selected`);
   console.log('garrisons', Object.entries(B).map(([k, b]) => `${k} ${sim.garMen(b)}`).join(', '));
+} else if (plan === 'lens') {
+  // 4.4: the interior lens (roofs off) and the floor focus on multi-level buildings, with men on every floor
+  game.camp = { stage: 3, roster: null, seed: 4242, difficulty: 'normal', start: 0, lost: 0 }; game.startMission(); frames(6);
+  const sim = game.sim, R = game.renderer, ui = game.ui, P = sim.player, home = sim.bById.get(sim.factions[P].capital);
+  sim.updateVision = function () { this.vis.fill(1); this.explored.fill(1); }; sim.updateVision();
+  // dry, open ground near home: every sample in 30 m above the water and no buildings
+  let cx = home.x - 34, cz = home.z + 4, bestS = -1;
+  for (let a = 0; a < 24; a++) for (const rr of [40, 55, 70]) {
+    const x = home.x + Math.cos(a / 24 * 6.283) * rr, z = home.z + Math.sin(a / 24 * 6.283) * rr; let ok = 0;
+    for (let q = 0; q < 40; q++) { const qa = q * 2.4, qr = Math.sqrt(q / 40) * 30, px = x + Math.cos(qa) * qr, pz = z + Math.sin(qa) * qr; if (R.heightAt(px, pz) > 0.6 && !sim.buildings.some(b => Math.hypot(b.x - px, b.z - pz) < b.r + 3)) ok++; }
+    if (ok > bestS) { bestS = ok; cx = x; cz = z; }
+  }
+  console.log('site', cx.toFixed(0), cz.toFixed(0), bestS + '/40 dry');
+  for (const n of sim.nodes) if (n.type === 'tree' && Math.hypot(n.x - cx, n.z - cz) < 70) { n.amt = 0; R.removeTree(n.id); }
+  sim.props = sim.props.filter(p => Math.hypot(p.x - cx, p.z - cz) > 42 || p.dyn);
+  for (const s of sim.squads.slice()) if (Math.hypot(s.x - cx, s.z - cz) < 46 && s.f !== P) s.m.length = 0;
+  sim.rebuildGrids(); R.refreshProps();
+  const put = (t, x, z, rot = 0) => { const b = sim.placeBuilding(P, t, cx + x, cz + z, true); b.rot = rot; return b; };
+  const B = { hq: put('hq', -14, -12), bank: put('bank', 0, -13), barracks: put('barracks', 14, -12), house: put('house', 26, -12), chapel: put('chapel', -8, 6), academy: put('academy', 8, 6) };
+  sim.rebuildGrids();
+  const gar = (t, role, n = 1) => { const out = []; for (let i = 0; i < n; i++) { const s = sim.spawnSquad(P, role, B[t].x, B[t].z + 6); sim.enterGarrison(s, B[t]); out.push(s); } return out; };
+  const hqMen = gar('hq', 'line', 3); gar('bank', 'line', 2); gar('barracks', 'line', 2); gar('house', 'sharp'); gar('chapel', 'sharp', 2); gar('academy', 'line', 2);
+  for (let i = 0; i < 40; i++) { sim.step(0.1); if (i % 4 === 0) frames(1); }
+  sim.t = 480 + 1080 * 0.2;
+  const at = (x, z, d, yaw = 0, pitch) => { R.lookAt(x, z, true); R.cam.tdist = R.cam.dist = d; R.cam.tyaw = R.cam.yaw = yaw; frames(4); };
+  const lvOf = (s) => { const d = sim.garDef(B.hq); return s.m.map(m => d.posts[m.post] ? d.posts[m.post].sec : -1).join(','); };
+  console.log('hq secs per squad', hqMen.map(lvOf).join(' | '));
+  const sel = (ids) => { ui.sel.clear(); for (const id of ids) ui.sel.add(id); ui.cardDirty = true; frames(3); };
+  const stats = (tag) => console.log(tag, JSON.stringify(R.stats()), 'slabs', R.slabStats, 'lensed', R.lensMap.size);
+  at(cx + 2, cz - 4, 70, 0.3); shot(`lens_${quality}_off`); stats('off');
+  ui.toggleLens(true); frames(3); shot(`lens_${quality}_on`); stats('on');
+  at(B.hq.x, B.hq.z, 15, 0.45); shot(`lens_${quality}_hq_on`);
+  // a squad on the upper floor of the HQ, then step down through the floors
+  const d = sim.garDef(B.hq); const up = hqMen.find(s => s.m.some(m => d.posts[m.post] && d.posts[m.post].sec === 1)) || hqMen[0];
+  sel([up.id]); shot(`lens_${quality}_hq_focus_auto`); stats('focus');
+  console.log('focus', JSON.stringify([...R.lensMap].map(([k, e]) => [sim.bById.get(k).type, e.focus, +e.cut.toFixed(2)]).filter(x => x[1] >= 0)));
+  for (const [tag, dir] of [['down1', -1], ['down2', -1], ['up', 1]]) { ui.stepLevel(dir); frames(3); shot(`lens_${quality}_hq_${tag}`); console.log(tag, JSON.stringify([...R.lensMap].filter(([, e]) => e.focus >= 0).map(([k, e]) => [sim.bById.get(k).type, e.lv.levels[e.focus].name]))); }
+  ui.toggleLens(false); frames(3); shot(`lens_${quality}_hq_focus_lensoff`);
+  sel([]); at(B.bank.x, B.bank.z, 14, 2.6); ui.toggleLens(true); sel([B.bank.id]); ui.stepLevel(-1); ui.stepLevel(-1); ui.stepLevel(-1); frames(3); shot(`lens_${quality}_bank_vault`);
+  { const e = R.lensMap.get(B.bank.id); console.log('bank lens', e && e.focus, e && e.cut, 'slabs', R.slabStats, JSON.stringify([...R.slabs.geometry.attributes.aSlab.array.slice(0, R.slabStats)].map(v => +v.toFixed(2))));
+    const um = Object.values(R.uMeshes).filter(m => m.count); const codes = []; for (const m of um) { const A = m.geometry.attributes.aAnim.array; for (let i = 0; i < m.count; i++) if (A[i * 3 + 2] >= 999) codes.push(Math.round(A[i * 3 + 2])); } console.log('dim codes', codes.slice(0, 40).join(',')); }
+  sel([]); at(B.chapel.x + 8, B.chapel.z, 24, 0.9); shot(`lens_${quality}_chapel_academy`);
+  // frame cost: the same view with the lens off and on, 120 frames each
+  at(cx + 2, cz - 4, 70, 0.3); const T = () => { const t0 = Date.now(); frames(60); return (Date.now() - t0) / 60; };
+  ui.toggleLens(false); sel([]); frames(10); const off = T(); ui.toggleLens(true); sel([up.id]); frames(10); const on = T();
+  console.log('frame ms (this machine, software GL) off', off.toFixed(1), 'on', on.toFixed(1), JSON.stringify(R.stats()));
+  console.log('errors', errors.length, errors.slice(0, 5).join('\n'));
 } else if (plan === 'sandbox') {
   game.startSandbox({ seed: +$('mSeed').value || 777, campaign: false }); frames(3); shot(`sb_${quality}_start`);
   const sim = game.sim; const cam = () => JSON.stringify(game.renderer.cam, (k, v) => typeof v === 'number' ? +v.toFixed(1) : v);

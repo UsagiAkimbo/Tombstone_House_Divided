@@ -4,6 +4,15 @@
 
 A single-player browser RTS in an alternate 1860s American South and frontier. Three opening battles against the Union wear down your army (losses carry over), the Black Noon eclipse changes the world, and then the game opens into base building, territory and diplomacy across six factions.
 
+## Version 4.4
+An interior lens for buildings, and floor-by-floor focus for buildings with more than one level.
+- **Interior lens:** Tab, or the new house button by the minimap, takes the roofs off every building that can be held. Each storey gets floor boards (27 models; rectangles found by casting rays from the middle of each level to its walls, `npm run pack:rooms`), so men upstairs stand on a floor and men in a cellar stand on flagstones. Belfries, cupolas and signal platforms are lookouts: they go with the roof unless their men are in focus.
+- **Floor focus:** select men inside a building with two or more levels (or select the building) and the level holding most of them stays bright; the floors above, the floors below and the cellar go dark and see-through (a screen-door fade in the normal opaque pass, so no sorting and no extra pass). Men on other floors dim the same way and lose their see-through silhouettes. Page Up / Page Down (or ] and [) step through the floors, XCOM-style; a new selection goes back to the men's own floor. The building your selected men are in opens up with the lens off too. Clicking a man now finds him on his own floor.
+- **Levels** come from the garrison posts (`levelsOf` in src/garrison.js): sections whose floors are within 0.6 of each other share a level; cellars, vaults, the space under a stage, the powder room and the fort's bombproof are the basement.
+- **Research:** the X-COM battlescape's roof toggle and floor buttons (UFOpaedia), XCOM 2 stepping levels with F/C, Going Medieval's hide-roofs toggle.
+- **Cost:** one extra draw call (the floor boards) while the lens or a focus is showing; the bookkeeping is 0.12 ms a frame with 271 holdable buildings and the lens on (tools/lenstest.mjs). Measured here without a GPU, so no real frame-rate figure: check F3 in a browser.
+- **Help:** a tip, an F1 Help entry and a field journal page (Interiors, Seeing inside). **Test:** `npm run test:lens`; `npm run shots:lens` renders the views.
+
 ## Version 4.3
 Fixes the crash in the selection panel ("Cannot read properties of undefined (reading 'max')"), reported from a live Free Play Virginia game at 14.5 minutes.
 - **Cause:** when a squad's last man dies, or its homesteaders found a new town, the squad keeps an empty list of men until the next logic step removes it. Since 4.0 that step comes a third of a tick later, and at 60 frames a second the selection panel (redrawn every 0.2 s) could land in that gap and read the first man's health from a squad that had none. Any selected squad wiped out in battle had about a 1 in 6 chance of crashing the game.

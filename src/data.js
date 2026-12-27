@@ -1,7 +1,7 @@
 // Tombstone: House Divided — game data (all names original to this game)
 export const GAME_TITLE = 'Tombstone';
 export const GAME_SUB = 'House Divided';
-export const GAME_VERSION = '4.3';
+export const GAME_VERSION = '4.4';
 
 export const RES = ['food', 'wood', 'silver', 'glass'];
 export const RES_NAME = { food: 'Food', wood: 'Timber', silver: 'Silver', glass: 'Moonglass' };
@@ -215,6 +215,7 @@ export const TIPS = [
   'Right-click resources with workers selected to gather. Build Mills, Lumber Camps and Mining Camps close to resources.',
   'Walls, fences, berms, logs and rocks cover only the side they face. Shift+Click anything on the field to read about it in the journal.',
   'Right-click a Watchtower or Fort with infantry selected to garrison it. Men fire only from the posts that face the enemy, so hit a held building from two sides.',
+  'Press Tab (or the house button by the minimap) to lift the roofs off and see inside. Select men in a building and their floor stays bright while the other floors and cellars fade; Page Up and Page Down step through the floors.',
   'Fire from the side or behind ignores one-sided cover. Hit a dug-in line from two directions.',
   'Suppressed squads shoot badly and move slowly. Pinned squads cannot move at all. Artillery and Wailers suppress hard.',
   'Press D (or Dig in on the command card) to dig rifle pits. Squads on Hold in the open dig in by themselves.',

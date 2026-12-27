@@ -97,7 +97,7 @@ export class UI {
       if (!sim.seen(s)) continue;
       if (opts.order && !sim.isEnemy(sim.player, s.f)) continue;
       for (const m of s.m) {
-        const p = rnd.project(m.x, rnd.heightAt(m.x, m.z) + 0.8, m.z); if (p.z > 1) continue;
+        const p = rnd.project(m.x, (s.gar ? rnd.heightAt(s.x, s.z) + (m.gy || 0) : rnd.heightAt(m.x, m.z)) + 0.8, m.z); if (p.z > 1) continue; // 4.4: men inside stand on their own floor
         const d = (p.x - px) ** 2 + (p.y - py) ** 2; if (d < bd) { bd = d; best = s; }
       }
     }
@@ -261,10 +261,23 @@ export class UI {
     }
     if (k === '.' ) { const idle = sim.squads.filter(s => s.f === sim.player && ROLES[s.role].worker && s.order.type === 'idle'); if (idle.length) { this.idleI = ((this.idleI || 0) + 1) % idle.length; const s = idle[this.idleI]; this.sel.clear(); this.sel.add(s.id); this.rnd.lookAt(s.x, s.z); this.cardDirty = true; } return; }
     if (k === ' ' || k === 'home') { e.preventDefault(); const th = sim.bById.get(sim.factions[sim.player].capital) || sim.squads.find(s => s.f === sim.player); if (th) this.rnd.lookAt(th.x, th.z); return; }
+    if (k === 'tab') { e.preventDefault(); this.toggleLens(); return; } // 4.4: interior lens
+    if (k === 'pageup' || k === 'pagedown' || k === '[' || k === ']') { e.preventDefault(); this.stepLevel(k === 'pageup' || k === ']' ? 1 : -1); return; }
     if (k === 'q') { this.rnd.cam.tyaw += 0.35; return; } if (k === 'e' && !this.workersSel()) { this.rnd.cam.tyaw -= 0.35; return; }
     // command card hotkeys
     const btn = this.cardKeys && this.cardKeys[k];
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  }
+  // 4.4: the interior lens (roofs off) and the level in focus
+  toggleLens(on) {
+    const r = this.rnd; r.lensOn = on === undefined ? !r.lensOn : !!on;
+    const b = document.querySelector('#mmbtns [data-act="lens"]'); if (b) b.classList.toggle('on', r.lensOn);
+    this.flash(r.lensOn ? 'Interior lens on: roofs off. Tab turns it off.' : 'Interior lens off.'); this.audio.ui('click');
+  }
+  stepLevel(dir) {
+    const t = this.rnd.stepLens(dir);
+    if (!t) { this.flash('Select men inside a building with more than one floor, or the building itself, to step through its floors.'); return; }
+    this.flash(`${this.sim.buildingName(t.b.f, t.b.type)}: ${t.L.name}`); this.audio.ui('click');
   }
   workersSel() { return this.mySquads().some(s => ROLES[s.role].worker); }
   // controller shortcuts (also usable from code): soldiers on screen or all of them, step through squads, centre on selection
@@ -345,6 +358,7 @@ export class UI {
     else if (a === 'victory') this.openPanel('victory');
     else if (a === 'tech') this.openPanel('tech');
     else if (a === 'help') this.openPanel('help');
+    else if (a === 'lens') this.toggleLens();
     else if (a === 'close') this.closePanel();
     else if (a === 'home') this.onKey({ key: ' ', target: null, preventDefault() {} });
     else if (a === 'idle') this.onKey({ key: '.', target: null, preventDefault() {} });
@@ -880,6 +894,7 @@ export class UI {
         <p>${ic('suppress')}<b>Suppression</b> slows men, then pins them in place. Pinned men hug the dirt and shift to face the fire. Pull them back with Fall back or flank the shooters.</p>
         <p>${ic('dig')}<b>Dig in</b> (D, or the command card) digs rifle pits in ${DIG_TIME} s. Squads on Hold in the open dig in by themselves. Shells leave craters and knock trees down into logs: new cover.</p>
         <p>${ic('garrison')}<b>Garrison</b>: right-click a house, hall, barracks, chapel, tower, fort, stockade or any building with windows with infantry selected (guns and gun teams man a Lunette Battery). Each man takes a window or loophole; only posts facing the enemy fire, and only men facing the shooter can be hit. Upper floors and belfries see and shoot further; cellars and bombproofs keep off shells. Select the building and click a floor in its plan to hold it first. ${ic('leave')}<b>Leave</b> (U) or any move order brings them out. Shift+Click a building for its floors and weak points.</p>
+        <p>${ic('lens')}<b>Interior lens</b>: <span class="kbm-only">Tab, or </span>the house button by the minimap, lifts the roofs off every building you can hold, so you see the floor boards and the men at their posts. Select men inside a building with more than one floor (or the building itself) and their floor stays bright while the floors above, the floors below and the cellar go dark and see-through.<span class="kbm-only"> Page Up and Page Down (or ] and [) step through its floors; a new selection goes back to the men's own floor.</span> This works with the lens off too: the building your selected men are in always opens up.</p>
         <p>${ic('hq')}<b>Military page</b>: in the build menu, ${KEYCAP('z')} turns to the military buildings: Headquarters (steadier, straighter-shooting squads nearby), Quartermaster's Depot (replacements for squads resting by it), Field Hospital (squads nearby mend), Signal Tower (finds hidden troops, guns shoot truer), Stockade, Lunette Battery and Bombproof. The Bank (interest on silver) is on the town page.</p>
         <p>${ic('berm')}<b>Earthen berm</b> (build menu, U): click where it starts, then where it ends. Heavy cover from either side, built anywhere.</p>
         <p>${ic('conceal')}<b>Hidden</b> men who stay still and quiet in cover are seen only up close. Firing gives them away. A squad that has just stopped fires wild until it settles.</p>

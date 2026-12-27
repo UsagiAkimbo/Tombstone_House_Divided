@@ -95,3 +95,66 @@ export function postWorld(b, p) {
 }
 export const kindOf = (p) => POST_KIND[p.kind];
 export const blastOf = (p) => p.blast ?? POST_KIND[p.kind].blast;
+
+// ---------- 4.4: levels, for the interior lens (roofs off) and the floor focus ----------
+// A building's sections (secs) group its posts; a level is one storey: sections whose floors stand within LEVEL_MERGE of
+// each other (a hospital's two wards, a battery's platforms and flank steps) share one. Cellars, vaults, the space under a
+// stage, a powder room and a bombproof's shelter are the basement: in the kit they sit inside the plinth under a raised
+// ground floor. Heights here are in the model's own frame: the renderer stands the model MODEL_Y below the ground, and a
+// man at a post stands at ground + post y, so his feet are at model y = post y + MODEL_Y.
+export const MODEL_Y = 0.15;
+export const LEVEL_MERGE = 0.6;
+export const STOREY_SHOW = 0.9;       // how much wall the lens leaves standing above the top storey's floor (sills and window jambs)
+export const LOOKOUT_KINDS = new Set(['top', 'belfry', 'signal']);
+const BASEMENT_RE = /cellar|vault|under the stage|powder room|shelter|bombproof/i;
+export function levelsOf(d) {
+  if (!d) return null;
+  if (d._lv) return d._lv;
+  const secs = d.secs.map((name, i) => {
+    const ps = d.posts.filter(p => p.sec === i);
+    const floor = ps.length ? Math.min(...ps.map(p => p.y)) : 0;
+    return { i, name, ps, floor, base: BASEMENT_RE.test(name) || (ps.length > 0 && ps.every(p => p.kind === 'shelter') && d.posts.some(p => p.kind !== 'shelter')), look: ps.length > 0 && ps.every(p => LOOKOUT_KINDS.has(p.kind)) };
+  });
+  // a "cellar" level with the main floor only a step above it (a bombproof's shelter beside its loopholes) is not a basement
+  const above = secs.filter(s => !s.base && !s.look).map(s => s.floor), main = above.length ? Math.min(...above) : Infinity;
+  for (const s of secs) if (s.base && main - s.floor < 0.25) s.base = false;
+  const levels = [];
+  const base = secs.filter(s => s.base);
+  if (base.length) levels.push({ secs: base.map(s => s.i), names: base.map(s => s.name), floor: Math.min(...base.map(s => s.floor)), base: true, look: false });
+  for (const s of secs.filter(s => !s.base).sort((a, b) => a.floor - b.floor)) {
+    const L = levels[levels.length - 1];
+    if (L && !L.base && s.floor - L.floor < LEVEL_MERGE && L.look === s.look) { L.secs.push(s.i); L.names.push(s.name); }
+    else levels.push({ secs: [s.i], names: [s.name], floor: s.floor, base: false, look: s.look });
+  }
+  const secLevel = new Array(d.secs.length).fill(0);
+  levels.forEach((L, li) => {
+    L.idx = li; L.name = L.names.join(' & ');
+    L.y = L.floor + MODEL_Y;                                    // floor top in model coords
+    for (const si of L.secs) secLevel[si] = li;
+    // footprint of the level from its posts (they stand at the windows and loopholes, just inside the walls)
+    const ps = L.secs.flatMap(si => secs[si].ps);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const p of ps) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+    L.rect = [x0, z0, x1, z1];
+  });
+  // bands: everything of the model from a level's floor (less a little, so the floor boards count as its own) up to the next
+  // level's floor belongs to that level; the lowest level owns the foundations, the highest everything above.
+  for (let li = 0; li < levels.length; li++) {
+    levels[li].lo = li === 0 ? -1e3 : levels[li].y - 0.1;
+    levels[li].hi = li === levels.length - 1 ? 1e4 : levels[li + 1].y - 0.1;
+  }
+  // the roof cut: above the top storey (a belfry, cupola or signal platform is a lookout, not a storey: it goes with the roof)
+  const storeys = levels.filter(L => !L.look);
+  const top = storeys.length ? storeys[storeys.length - 1] : levels[levels.length - 1];
+  const roofCut = top ? top.y + STOREY_SHOW : 1e4;
+  // the main floor a man walking in by the door stands on: the lowest storey that is not the basement
+  const ground = levels.findIndex(L => !L.base);
+  d._lv = { levels, secLevel, roofCut, ground: ground < 0 ? 0 : ground };
+  return d._lv;
+}
+// where the renderer cuts a lensed building: never below the roof line, and high enough to show a focused lookout
+export function lensCut(lv, focus) {
+  if (!lv) return 1e4;
+  const L = focus >= 0 ? lv.levels[focus] : null;
+  return L && L.look ? Math.max(lv.roofCut, L.y + STOREY_SHOW + 0.4) : lv.roofCut;
+}

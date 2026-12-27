@@ -11,6 +11,9 @@ import { UNION_META } from './union.js';
 import { FX } from './fx.js';
 import { Post } from './post.js';
 import { buildSplat, requestDetail, detailReady, patchTerrainShader, TERRAIN_COLOR } from './terrain.js';
+import { lensFrame, manDim, slabLevels, LENS_DIM, KEEP_ABOVE, KEEP_BELOW, KEEP_UNIT, SLAB_T } from './lens.js';
+import { ROOMS } from './rooms.js';
+import { STOREY_SHOW } from './garrison.js';
 
 const NEUTRAL = 6;
 // grass blade colours (linear), matched to the painted grass and dry grass ramps
@@ -20,6 +23,8 @@ export const QUALITY = {
   medium: { shadow: 1024, pr: 1.5, grass: 4000, post: 'medium', env: true, lod: 0.85, label: 'Medium' },
   low: { shadow: 0, pr: 1, grass: 0, post: 'low', env: false, lod: 0.6, label: 'Low' },
 };
+// 4.4: ordered 4x4 dither for the interior lens's screen-door fade (other levels, men on other floors)
+const BAYER = 'float lensBayer(vec2 a){ a = mod(floor(a), 4.0); vec2 h = floor(a * 0.5); float b1 = fract(dot(h, vec2(0.5, h.y * 0.75))); float b0 = fract(dot(a, vec2(0.5, a.y * 0.75))); return b1 * 0.25 + b0 + 0.03125; }\n';
 const SKIN = [[0.24, 0.15, 0.1], [0.36, 0.23, 0.15], [0.55, 0.38, 0.26], [0.78, 0.6, 0.46], [0.88, 0.72, 0.6]];
 const NEUTRAL_COL = new THREE.Color(0x9a8a6a);
 const LOOK_ALIAS = { alliance: ['cherokee', 'comanche'] }; // 3.0: a Free Play power that borrows two kits
@@ -62,6 +67,7 @@ const figOf = (id) => WORKER_FIGS[Math.floor((Math.imul((id | 0) + 7, 2654435761
 // Selection highlight (2.3): the UI palette's gold (--gold #d8b04a) for your own units and buildings, its red lightened
 // (#c8463a) for anyone else's, warm ink (--ink #f0e6d0, dimmed) for hover. Stored before tone mapping, so after ACES at
 // the day exposure they show on screen as those hex colours (night exposure makes them a touch brighter).
+const SLAB_WOOD = [0.2, 0.13, 0.075], SLAB_STONE = [0.15, 0.14, 0.13]; // 4.4: lens floor boards, cellar flags (linear)
 const SEL_OWN = [0.5707, 0.2874, 0.0352], SEL_ENEMY = [0.4042, 0.0556, 0.0408], SEL_HOVER = [1.11, 0.744, 0.357];
 const RING_W = 0.045;   // ring stroke as a fraction of its radius (2.2 and earlier: 0.18, so 75% thinner)
 const OUTLINE_PX = 1.6; // selected-unit outline width in CSS pixels (constant on screen at any zoom)
@@ -113,7 +119,8 @@ function patchModel(mat, opts = {}) {
     sh.uniforms.uTime = mat.userData.uTime; sh.uniforms.uNight = mat.userData.uNight; sh.uniforms.uGlow = mat.userData.uGlow;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       attribute float aPart; attribute float aLimb; ${opts.anim ? 'attribute vec3 aAnim;' : ''}
-      ${opts.bld ? 'attribute vec2 aBld; varying float vObjY; varying vec2 vBld; varying vec3 vWp;' : ''}
+      ${opts.bld ? 'attribute vec2 aBld; attribute vec3 aLens; varying float vObjY; varying vec2 vBld; varying vec3 vWp; varying vec3 vLens;' : ''}
+      ${opts.anim ? 'varying float vDim;' : ''}
       uniform float uTime; uniform float uNight; varying float vEmit; ${opts.skin ? 'varying float vProp;' : ''}
       vec3 skinTone(float i){ return i<0.5?vec3(${SKIN[0]}):i<1.5?vec3(${SKIN[1]}):i<2.5?vec3(${SKIN[2]}):i<3.5?vec3(${SKIN[3]}):vec3(${SKIN[4]}); }`)
       .replace('#include <color_vertex>', `
@@ -131,7 +138,8 @@ function patchModel(mat, opts = {}) {
       if (aPart > 3.5 && aPart < 4.5) vColor = mix(vColor, vec3(1.0,0.72,0.35), uNight);
       ${opts.skin ? 'vProp = step(4.5, aPart); if (aPart > 6.5 && aPart < 7.5) vProp = 0.0; if (vProp > 0.5 || aPart > 6.5) vEmit = 0.0;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      ${opts.bld ? 'vObjY = position.y; vBld = aBld; vWp = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;' : ''}
+      ${opts.bld ? 'vObjY = position.y; vBld = aBld; vLens = aLens; vWp = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;' : ''}
+      ${opts.anim ? 'vDim = step(999.5, aAnim.z) * (1.0 - step(1999.5, aAnim.z));' : ''}
       ${opts.anim ? `
       { ${LIMB_PIVOT}
         float mv = aAnim.y, wk = 0.0;
@@ -156,9 +164,9 @@ function patchModel(mat, opts = {}) {
         transformed.x += sin(uTime * 1.3 + ip.x * 0.21 + ip.z * 0.13) * w;
         transformed.z += cos(uTime * 1.1 + ip.x * 0.17) * w * 0.6; }` : ''}`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vEmit; uniform float uGlow;' + (opts.skin ? '\nvarying float vProp;' : '') +
-        (opts.bld ? '\nvarying float vObjY; varying vec2 vBld; varying vec3 vWp;\n' + BLD_SCORCH : ''))
+        (opts.bld ? '\nvarying float vObjY; varying vec2 vBld; varying vec3 vWp; varying vec3 vLens;\n' + BLD_SCORCH : '') + (opts.bld || opts.anim ? '\n' + BAYER : '') + (opts.anim ? 'varying float vDim;\n' : ''))
       .replace('#include <map_fragment>', opts.skin ? 'vec4 dcPre = diffuseColor;\n#include <map_fragment>\n if (vProp > 0.5) diffuseColor = dcPre;' : '#include <map_fragment>')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vEmit * uGlow;' +
+      .replace('#include <emissivemap_fragment>', (opts.bld || opts.anim ? '\n diffuseColor.rgb *= lensDim;\n' : '') + '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vEmit * uGlow;' +
         (opts.bld ? `
         if (vBld.y > 0.01) { // battle damage: soot and char spread over the building as its health drops, embers when it's nearly gone
           float n = bNoise(vWp * 0.55) * 0.65 + bNoise(vWp * 1.7) * 0.35;
@@ -168,7 +176,15 @@ function patchModel(mat, opts = {}) {
           float rim = burn * (1.0 - smoothstep(0.0, 0.035, n - (1.0 - cov))) * smoothstep(0.6, 0.9, vBld.y);
           totalEmissiveRadiance += vec3(1.0, 0.36, 0.08) * rim * 0.9;
         }` : ''))
-      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + (opts.bld ? '\n if (vObjY > vBld.x) discard;' : ''));
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + (opts.bld ? `
+ if (vObjY > vBld.x) discard;
+ float lensDim = 1.0;
+ if (vLens.z > 0.5) { // 4.4: the interior lens: outside the level in focus, darker and thinned out
+   bool lab = vObjY > vLens.y;
+   if (lab || vObjY < vLens.x) { if (lensBayer(gl_FragCoord.xy) > (lab ? ${KEEP_ABOVE.toFixed(3)} : ${KEEP_BELOW.toFixed(3)})) discard; lensDim = ${LENS_DIM.toFixed(3)}; }
+ }` : opts.anim ? `
+ float lensDim = 1.0;
+ if (vDim > 0.5) { if (lensBayer(gl_FragCoord.xy) > ${KEEP_UNIT.toFixed(3)}) discard; lensDim = ${LENS_DIM.toFixed(3)}; }` : ''));
   };
   return mat;
 }
@@ -193,6 +209,7 @@ export class Renderer {
     this.time = 0; this.uTime = { value: 0 }; this.uNight = { value: 0 }; this.uGlow = { value: 1.6 };
     this.resScale = 1; this.frameMs = 16; this.fpsAcc = 0; this.fpsN = 0; this.fps = 60;
     this.selected = new Set(); this.hoverId = 0;
+    this.lensOn = false; this.lensPick = null; this.lensMap = new Map(); this.slabStats = 0; // 4.4: interior lens (Tab), level picked with Page Up/Down
     this.noonAt = null;
     this.corpseI = 0;
     this.build();
@@ -214,7 +231,7 @@ export class Renderer {
     this.fog = new THREE.Fog(0xa8b4c0, 120, 520); scene.fog = this.fog;
     this.buildSky(); this.buildTerrain(); this.buildWater();
     this.fx = new FX(scene, this.qname, this.heightAt);
-    this.buildNature(); this.buildBuildings(); this.buildUnits(); this.buildOverlays();
+    this.buildNature(); this.buildBuildings(); this.buildSlabs(); this.buildUnits(); this.buildOverlays();
     if (this.Q.grass) this.buildGrass();
     this.post = new Post(this.r, scene, this.camera, this.Q.post);
     this.pmrem = this.Q.env ? new THREE.PMREMGenerator(this.r) : null; this.envT = -99;
@@ -598,6 +615,7 @@ export class Renderer {
     if (old) { this.scene.remove(old); old.geometry.dispose(); }
     const g = this.BG[key][lod].clone();
     const ab = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2); ab.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aBld', ab);
+    const al = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); al.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aLens', al); // 4.4: focus band lo, hi, on
     const m = this.inst(g, this.bMat, cap, key !== 'rubble', true);
     m.customDepthMaterial = this.bDepth;
     m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -611,6 +629,60 @@ export class Renderer {
     const fk = f >= 0 && f !== NEUTRAL && this.sim.factions[f] ? this.sim.lookKey(f) : null;
     for (const k of LOOK_ALIAS[fk] || [fk]) if (k && this.BG[type + '_' + k]) return type + '_' + k;
     return this.BG[type] ? type : null;
+  }
+
+  // 4.4: floor boards for the interior lens: one instanced box, drawn only for lensed buildings, in the model's frame.
+  // Takes the building's light and the sun's shadow, casts none (the cut walls already let the light in).
+  buildSlabs() {
+    const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, -0.5, 0); // top face at y = 0: the floor the men stand on
+    const mat = this.slabMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSlab; varying float vSlab;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlab = aSlab;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSlab;\n' + BAYER)
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if (vSlab < 0.999 && lensBayer(gl_FragCoord.xy) > vSlab) discard;')
+        .replace('#include <emissivemap_fragment>', `if (vSlab < 0.999) diffuseColor.rgb *= ${LENS_DIM.toFixed(3)};\n#include <emissivemap_fragment>`);
+    };
+    mat.customProgramCacheKey = () => 'lens-slab';
+    this.slabCap = 0; this.slabQ = []; this.slabs = null; this.growSlabs(96);
+  }
+  growSlabs(cap) {
+    if (this.slabs) { this.scene.remove(this.slabs); this.slabs.dispose(); }
+    const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, -0.5, 0);
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aSlab', a);
+    const m = this.slabs = new THREE.InstancedMesh(g, this.slabMat, cap);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    m.castShadow = false; m.receiveShadow = this.Q.shadow > 0; m.frustumCulled = false; m.count = 0; m.visible = false;
+    this.scene.add(m); this.slabCap = cap;
+  }
+  queueSlabs(b, key, y, le) {
+    const R = ROOMS[key]; if (!R) return;
+    for (const L of slabLevels(le.lv, key)) {
+      const r = R[L.idx]; if (!r) continue;
+      let keep = 1;
+      if (le.focus >= 0 && L.idx !== le.focus) keep = L.idx > le.focus ? KEEP_ABOVE : KEEP_BELOW;
+      else if (le.focus < 0 && L.y > le.cut) keep = KEEP_UNIT; // a lookout above the roof cut
+      this.slabQ.push(b, y, r, L, keep);
+    }
+  }
+  flushSlabs() {
+    const Q = this.slabQ, n = Q.length / 5;
+    if (n > this.slabCap) { this.growSlabs(Math.ceil(n * 1.5)); }
+    const m = this.slabs, M = m.instanceMatrix.array, C = m.instanceColor.array, A = m.geometry.attributes.aSlab.array;
+    let i = 0;
+    for (let q = 0; q < Q.length; q += 5) {
+      const b = Q[q], y = Q[q + 1], r = Q[q + 2], L = Q[q + 3], keep = Q[q + 4];
+      const w = r[2] - r[0], d = r[3] - r[1], lx = (r[0] + r[2]) / 2, lz = (r[1] + r[3]) / 2, yaw = b.rot || 0, c = Math.cos(yaw), si = Math.sin(yaw), o = i * 16;
+      M[o] = c * w; M[o + 1] = 0; M[o + 2] = -si * w; M[o + 3] = 0; M[o + 4] = 0; M[o + 5] = SLAB_T; M[o + 6] = 0; M[o + 7] = 0;
+      M[o + 8] = si * d; M[o + 9] = 0; M[o + 10] = c * d; M[o + 11] = 0;
+      M[o + 12] = b.x + c * lx + si * lz; M[o + 13] = y + L.y; M[o + 14] = b.z - si * lx + c * lz; M[o + 15] = 1;
+      const col = L.base ? SLAB_STONE : SLAB_WOOD; C[i * 3] = col[0]; C[i * 3 + 1] = col[1]; C[i * 3 + 2] = col[2];
+      A[i] = keep; i++;
+    }
+    Q.length = 0;
+    m.count = i; m.visible = i > 0;
+    if (i) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aSlab.needsUpdate = true; }
+    this.slabStats = i;
   }
 
   buildUnits() {
@@ -644,10 +716,10 @@ export class Renderer {
     xm.onBeforeCompile = (sh, r) => {
       base(sh, r);
       sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vXr; varying float vXs;\nvoid main() {')
-        .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_INSTANCING_COLOR\n vXr = instanceColor;\n#else\n vXr = vec3(1.0);\n#endif\n vXs = floor(aAnim.z / 100.0 + 0.01);');
+        .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_INSTANCING_COLOR\n vXr = instanceColor;\n#else\n vXr = vec3(1.0);\n#endif\n vXs = mod(floor(aAnim.z / 100.0 + 0.01), 10.0) + (aAnim.z > 999.5 ? 100.0 : 0.0);');
       sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'varying vec3 vXr; varying float vXs;\nvoid main() {')
         .replace('#include <color_fragment>', `#include <color_fragment>
- if (mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 0.5) discard;
+ if (vXs > 99.5 || mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 0.5) discard; // 4.4: no see-through figure for men inside a lensed building (floors hide them)
  diffuseColor.rgb = vXs > 1.5 ? ${fv3(SEL_ENEMY)} : vXs > 0.5 ? ${fv3(SEL_OWN)} : mix(vXr, vec3(1.0), 0.3) * 1.15;`);
     };
     xm.customProgramCacheKey = () => skin ? 'unit-xray-skin' : 'unit-xray';
@@ -780,6 +852,18 @@ export class Renderer {
     st.row = row;
     const bl = 1 - (this.time - st.b0) / st.bd;
     out[oi] = row; out[oi + 1] = Math.floor(st.pr); out[oi + 2] = bl > 0 ? smoothstep01(bl) : 0;
+  }
+  // 4.4: the building the lens focuses for your selection (garrisoned squads first, else a selected building) and stepping
+  // its level up or down (Page Up / Page Down), XCOM-style. Returns { b, L } for the message, or null.
+  lensTarget() {
+    for (const [bid, e] of this.lensMap) if (e.lv.levels.length > 1 && (this.selected.has(bid) || [...this.selected].some(id => { const s = this.sim.sqById.get(id); return s && s.gar === bid; }))) return { b: this.sim.bById.get(bid), e };
+    return null;
+  }
+  stepLens(dir) {
+    const t = this.lensTarget(); if (!t || !t.b) return null;
+    const n = t.e.lv.levels.length, f = this.lensPick && this.lensPick.bid === t.b.id ? this.lensPick.lvl : t.e.focus, cur = f < 0 ? (dir > 0 ? -1 : n) : f, next = Math.max(0, Math.min(n - 1, cur + dir));
+    this.lensPick = { bid: t.b.id, lvl: next };
+    return { b: t.b, L: t.e.lv.levels[next] };
   }
   garPost(s, mem) { const b = this.sim.bById.get(s.gar), d = b && this.sim.garDef(b); return d ? d.posts[mem.post] || null : null; }
   buildCorpses() {
@@ -1147,6 +1231,9 @@ export class Renderer {
     const sim = this.sim; const cnt = {};
     for (const k in this.bMeshes) cnt[k] = 0;
     const cp = this.camera.position, l0 = (BLD_LOD[0] * this.Q.lod) ** 2, l1 = (BLD_LOD[1] * this.Q.lod) ** 2;
+    const sig = this.selected.size ? [...this.selected].join() : ''; if (sig !== this._selSig) { this._selSig = sig; this.lensPick = null; } // a new selection drops a picked level
+    const LF = this.lensMap = lensFrame(sim, this.selected, this.lensOn, this.lensPick, (b) => sim.garDef(b)); // 4.4
+    let lensLo = 0, lensHi = 0, lensOn = 0;
     const put = (key, lod, x, y, z, yaw, sx, sy, sz, cut, dmg, col) => {
       const m = this.bMesh(key, lod), k = key + '#' + lod;
       let i = cnt[k] || 0;
@@ -1156,6 +1243,7 @@ export class Renderer {
       M[o] = c * sx; M[o + 1] = 0; M[o + 2] = -si * sx; M[o + 3] = 0; M[o + 4] = 0; M[o + 5] = sy; M[o + 6] = 0; M[o + 7] = 0;
       M[o + 8] = si * sz; M[o + 9] = 0; M[o + 10] = c * sz; M[o + 11] = 0; M[o + 12] = x; M[o + 13] = y; M[o + 14] = z; M[o + 15] = 1;
       const A = m.geometry.attributes.aBld.array; A[i * 2] = cut; A[i * 2 + 1] = dmg;
+      const AL = m.geometry.attributes.aLens.array; AL[i * 3] = lensLo; AL[i * 3 + 1] = lensHi; AL[i * 3 + 2] = lensOn;
       m.instanceColor.array[i * 3] = col.r; m.instanceColor.array[i * 3 + 1] = col.g; m.instanceColor.array[i * 3 + 2] = col.b;
     };
     for (const b of sim.buildings) {
@@ -1166,8 +1254,12 @@ export class Renderer {
       const lod = d2 < l0 ? 0 : d2 < l1 ? 1 : 2;
       const bb = this.BG[key][0].userData.bbox, col = this.team[b.f] || this.team[6];
       const dmg = b.built ? Math.max(0, Math.min(1, (0.75 - b.hp / b.max) / 0.65)) : 0;
-      const cut = b.built ? 1e4 : bb[1] + (bb[4] - bb[1]) * (0.06 + 0.94 * b.prog);
+      const le = b.built ? LF.get(b.id) : null; // 4.4: interior lens: roof off, and the level in focus
+      const cut = b.built ? (le ? le.cut : 1e4) : bb[1] + (bb[4] - bb[1]) * (0.06 + 0.94 * b.prog);
+      if (le && le.focus >= 0) { const L = le.lv.levels[le.focus]; lensLo = L.lo; lensHi = Math.min(L.hi, L.y + STOREY_SHOW); lensOn = 1; } // the focus keeps its lower walls solid; above them it thins out with the floors overhead
       put(key, lod, b.x, y, b.z, b.rot || 0, 1, 1, 1, cut, dmg, col);
+      lensOn = 0;
+      if (le) this.queueSlabs(b, key, y, le);
       if (!b.built && !BUILDINGS[b.type].line) { // scaffold around the rising frame (a berm or track just rises from the ground)
         const w = (bb[3] - bb[0]) * 0.9, d = (bb[5] - bb[2]) * 0.9, h = Math.min(bb[4] - bb[1], 7) * (0.35 + 0.65 * Math.min(1, b.prog * 1.4));
         const cx = (bb[0] + bb[3]) / 2, cz = (bb[2] + bb[5]) / 2, c = Math.cos(b.rot || 0), si = Math.sin(b.rot || 0);
@@ -1204,9 +1296,10 @@ export class Renderer {
     for (const k in this.bMeshes) {
       const m = this.bMeshes[k], n = cnt[k] || 0;
       m.count = n; m.visible = n > 0;
-      if (n) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aBld.needsUpdate = true; tris += n * m.userData.tris; calls++; }
+      if (n) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aBld.needsUpdate = true; m.geometry.attributes.aLens.needsUpdate = true; tris += n * m.userData.tris; calls++; }
     }
     this.bStats.tris = tris; this.bStats.calls = calls;
+    this.flushSlabs();
     if (this.bGrow) { for (const k in this.bGrow) { const [key, lod] = k.split('#'); this.growBMesh(key, +lod, this.bMeshes[k].userData.cap * 2); } this.bGrow = null; }
   }
   syncUnits(dt) {
@@ -1230,6 +1323,7 @@ export class Renderer {
       const sc = (R.hollow && s.role === 'colossus' ? 1 : s.role === 'elder' ? 1.05 : wfig ? 0.97 + 0.06 * (((s.id | 0) * 37) % 11) / 10 : 1) * 1.35; // workers vary a little in height
       // selected: +100 (yours) / +200 (anyone else's) in aAnim.z tints the see-through silhouette; figures are copied to the outline twin
       const sel = this.selected.has(s.id) ? (s.f === sim.player ? 1 : 2) : 0;
+      const gle = s.gar && this.lensMap ? this.lensMap.get(s.gar) : null, gd = gle ? gle.d : null; // 4.4: the interior lens
       const om = sel ? this.oMeshes[k] : null, oc = sel === 1 ? SEL_OWN : SEL_ENEMY;
       if (sk) { SK = m.geometry.attributes.aSk.array; if (om) OSK = om.geometry.attributes.aSk.array; }
       let mi = 0;
@@ -1257,7 +1351,7 @@ export class Renderer {
         this.setM(M, i, mem.x, y, mem.z, s.gar && mem.fy !== undefined ? mem.fy : yaw, sc);
         const wk = !mem.mv && s.working ? s.working : 0;
         A[i * 3] = wk ? this.time * (wk === 3 ? 4.5 : 6.5) + mem.walk : mem.walk * 2.2; A[i * 3 + 1] = wk ? 1 + wk : mem.mv ? 1 : 0;
-        A[i * 3 + 2] = (mem.skin ?? 2) + (s.carry && s.carry.a > 0.5 ? CARRY_CODE[s.carry.t] || 0 : 0);
+        A[i * 3 + 2] = (mem.skin ?? 2) + (s.carry && s.carry.a > 0.5 ? CARRY_CODE[s.carry.t] || 0 : 0) + (gle ? (manDim(gle, gd && gd.posts[mem.post]) ? 1000 : 2000) : 0); // 4.4: inside a lensed building (2000), on another floor (1000)
         if (sk) { A[i * 3] = 0; A[i * 3 + 1] = 0; if (wfig) this.workerPose(s, mem, wfig, SK, i * 3); else this.unionPose(s, mem, SK, i * 3, mi, cs ? this.sClips : this.uClips); }
         mi++;
         C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b;

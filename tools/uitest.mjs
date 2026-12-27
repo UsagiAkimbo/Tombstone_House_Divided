@@ -63,7 +63,7 @@ const ui = game.ui, sim = game.sim, P = sim.player;
 ok($('resbar').querySelectorAll('svg.ic').length >= 7, `resource bar uses icons (${$('resbar').querySelectorAll('svg.ic').length})`);
 ok(!EMOJI.test(visibleText($('hud'))), 'no emoji left in the HUD');
 ok(doc.querySelectorAll('#topbtns kbd.hk').length === 4, 'top buttons show hotkeys F2, F4, F1, Esc');
-ok(doc.querySelectorAll('#mmbtns button svg.ic').length === 2, 'minimap strip has home and idle-worker buttons');
+ok(doc.querySelectorAll('#mmbtns button svg.ic').length === 3 && doc.querySelector('#mmbtns [data-act="lens"] svg.ic'), 'minimap strip has home, idle-worker and interior-lens buttons (4.4)');
 scan('hud');
 
 // DOM churn: the resource bar is built once and only its numbers change

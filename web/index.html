@@ -105,7 +105,7 @@ kbd.hk{font:10px/1 monospace;color:var(--gold);border:1px solid #6a5232;border-b
 #topbtns button{display:inline-flex;align-items:center;gap:5px}#topbtns kbd.hk{font-size:9px}
 .res{display:inline-flex;align-items:center;gap:4px}.res .ic{width:18px;height:18px}.res.era .ic{width:16px;height:16px}
 .res.warn{color:#ff8060}
-#mmbtns{display:flex;flex-direction:column;gap:5px;flex:none}#mmbtns button{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center}#mmbtns .ic{width:22px;height:22px}
+#mmbtns{display:flex;flex-direction:column;gap:5px;flex:none}#mmbtns button{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center}#mmbtns .ic{width:22px;height:22px}#mmbtns button.on{border-color:#ffd860;background:linear-gradient(#5a4424,#30240f);box-shadow:inset 0 0 8px rgba(255,216,96,.5)}
 #panelClose{display:flex;align-items:center;justify-content:center;width:30px;height:28px;padding:0}#panelClose .ic{width:16px;height:16px}
 #panel h2,#panel h3{display:flex;align-items:center;gap:8px}#panel h2 .ic{width:24px;height:24px}#panel h3 .ic{width:18px;height:18px}
 .acts button{display:inline-flex;align-items:center;gap:4px}.acts .ic{width:15px;height:15px}
@@ -301,7 +301,7 @@ body.pad kbd.hk,body.pad .cmd .key{display:none}
   <div id="fps" class="hidden"></div>
   <div id="objective" class="hidden"></div>
   <div id="msgs"></div>
-  <div id="bottom"><canvas id="minimap"></canvas><div id="mmbtns"><button data-act="home" data-ic="townhall" title="Jump home (Space)" aria-label="Jump home"></button><button data-act="idle" data-ic="idle" title="Next idle worker (.)" aria-label="Next idle worker"></button></div><div id="selinfo"></div><div id="card"></div></div>
+  <div id="bottom"><canvas id="minimap"></canvas><div id="mmbtns"><button data-act="home" data-ic="townhall" title="Jump home (Space)" aria-label="Jump home"></button><button data-act="idle" data-ic="idle" title="Next idle worker (.)" aria-label="Next idle worker"></button><button data-act="lens" data-ic="lens" title="Interior lens: roofs off (Tab). Page Up/Down steps the floors of the building your men are in." aria-label="Interior lens"></button></div><div id="selinfo"></div><div id="card"></div></div>
 </div>
 <div id="tutor" class="hidden" role="status" aria-live="polite"></div>
 <div id="journal" class="hidden" role="dialog" aria-label="Field journal"></div>
